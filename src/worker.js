@@ -1,4 +1,7 @@
+import { SITE, heroDirectory, heroPage, heroRoutes, missingHero, sitemap } from './seo.js';
+
 const API = 'https://api.deadlock-api.com/v1/assets';
+const SITE_HOST = new URL(SITE).hostname;
 const FRESH_MS = 60 * 60 * 1000;
 const RETAIN_SECONDS = 7 * 24 * 60 * 60;
 const CATEGORIES = new Set(['weapon', 'vitality', 'spirit']);
@@ -216,12 +219,13 @@ function catalogResponse(catalog, status, method) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': status === 'fresh' ? 'public, max-age=120' : 'no-store',
-    'X-Content-Type-Options': 'nosniff'
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex'
   };
   return new Response(method === 'HEAD' ? null : JSON.stringify({ ...catalog, status }), { headers });
 }
 
-async function serveCatalog(request, context) {
+async function getCatalog(request, context) {
   const key = new Request(new URL('/api/catalog-cache-v4', request.url));
   const cache = globalThis.caches?.default;
   let previous;
@@ -231,36 +235,95 @@ async function serveCatalog(request, context) {
     console.warn('Cloudlock cache read failed', error.message);
   }
   if (previous && Date.now() - Date.parse(previous.updatedAt) < FRESH_MS) {
-    return catalogResponse(previous, 'fresh', request.method);
+    return { catalog: previous, status: 'fresh' };
   }
   pendingRefresh ??= refreshCatalog(cache, key).finally(() => { pendingRefresh = undefined; });
   if (previous) {
     context.waitUntil(pendingRefresh.catch((error) => console.warn(error.message)));
-    return catalogResponse(previous, 'cached', request.method);
+    return { catalog: previous, status: 'cached' };
   }
-  try {
-    return catalogResponse(await pendingRefresh, 'fresh', request.method);
-  } catch (error) {
-    console.warn('Cloudlock catalog refresh failed', error.message);
-    return new Response(request.method === 'HEAD' ? null : JSON.stringify({
-      error: 'Deadlock API data is temporarily unavailable. Try again shortly.'
-    }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '30' }
-    });
+  return { catalog: await pendingRefresh, status: 'fresh' };
+}
+
+function temporarilyUnavailable(request, api) {
+  const message = 'Deadlock API data is temporarily unavailable. Try again shortly.';
+  return new Response(request.method === 'HEAD' ? null : api ? JSON.stringify({ error: message }) : message, {
+    status: 503,
+    headers: {
+      'Content-Type': api ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store', 'Retry-After': '30'
+    }
+  });
+}
+
+function publicContent(request, body, { status = 200, xml = false, fresh = true } = {}) {
+  const headers = {
+    'Content-Type': xml ? 'application/xml; charset=utf-8' : 'text/html; charset=utf-8',
+    'Cache-Control': status === 200 && fresh ? 'public, max-age=120' : 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin'
+  };
+  if (!xml) {
+    headers['Content-Security-Policy'] = "default-src 'self'; script-src https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.deadlock-api.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
   }
+  return new Response(request.method === 'HEAD' ? null : body, { status, headers });
+}
+
+function publicPath(path) {
+  if (path === '/index.html') return '/';
+  return path.replace(/^(\/heroes(?:\/[^/]+)?)\/$/, '$1');
+}
+
+async function serveHeroContent(request, context, pathname) {
+  const { catalog, status } = await getCatalog(request, context);
+  const routes = heroRoutes(catalog.heroes);
+  const fresh = status === 'fresh';
+  if (pathname === '/sitemap.xml') return publicContent(request, sitemap(routes), { xml: true, fresh });
+  if (pathname === '/heroes') return publicContent(request, heroDirectory(routes), { fresh });
+  const route = routes.find(({ path }) => path === pathname);
+  if (!route) return publicContent(request, missingHero(), { status: 404 });
+  return publicContent(request, heroPage(route), { fresh });
 }
 
 export default {
-  fetch(request, env, context) {
-    const { pathname } = new URL(request.url);
-    if (pathname === '/api/catalog') {
+  async fetch(request, env, context) {
+    const url = new URL(request.url);
+    const { pathname, hostname } = url;
+    const api = pathname === '/api/catalog';
+    const reference = pathname === '/heroes' || pathname.startsWith('/heroes/') || pathname === '/sitemap.xml';
+    if (api || reference) {
       if (!['GET', 'HEAD'].includes(request.method)) {
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       }
-      return serveCatalog(request, context);
+    }
+    const normalized = publicPath(pathname);
+    if (hostname === 'www.' + SITE_HOST || (hostname === SITE_HOST && url.protocol === 'http:') ||
+      normalized !== pathname || (reference && hostname.endsWith('.workers.dev'))) {
+      if (hostname === 'www.' + SITE_HOST || hostname === SITE_HOST || hostname.endsWith('.workers.dev')) {
+        url.protocol = 'https:';
+        url.hostname = SITE_HOST;
+      }
+      url.pathname = normalized;
+      return Response.redirect(url, 301);
+    }
+    try {
+      if (api) {
+        const { catalog, status } = await getCatalog(request, context);
+        return catalogResponse(catalog, status, request.method);
+      }
+      if (reference) return await serveHeroContent(request, context, pathname);
+    } catch (error) {
+      console.warn('Deadlock Build catalog lookup failed', error.message);
+      return temporarilyUnavailable(request, api);
     }
     if (pathname.startsWith('/api/')) return new Response('Not found', { status: 404 });
+    if (pathname === '/' && hostname.endsWith('.workers.dev')) {
+      // Keep access to builds saved in this browser on the original Worker origin.
+      const asset = await env.ASSETS.fetch(request);
+      const response = new Response(asset.body, asset);
+      response.headers.set('X-Robots-Tag', 'noindex');
+      return response;
+    }
     return env.ASSETS.fetch(request);
   }
 };

@@ -7,8 +7,10 @@ import { enablePlannerDrag } from './drag.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en');
+// Retain the original storage prefix so the public rename preserves saved builds.
 const storageKey = 'cloudlock:v1:';
 const shared = readShare(location.hash);
+const heroFromLink = new URLSearchParams(location.search).get('hero');
 const draft = load('draft', {});
 const catalogState = { category: 'all', stage: 0 };
 let build = shared ?? cleanBuild(draft?.build) ?? emptyBuild();
@@ -79,14 +81,17 @@ function entityRef({ id, name }) {
   return { id, name };
 }
 
-function detachShare() {
-  if (location.hash.startsWith('#build=')) {
-    history.replaceState(null, '', location.pathname + location.search);
+function detachBuildLink() {
+  const url = new URL(location.href);
+  if (url.hash.startsWith('#build=') || url.searchParams.has('hero')) {
+    if (url.hash.startsWith('#build=')) url.hash = '';
+    url.searchParams.delete('hero');
+    history.replaceState(null, '', url);
   }
 }
 
 function saveDraft() {
-  detachShare();
+  detachBuildLink();
   store('draft', { id: activeId, build });
 }
 
@@ -241,6 +246,12 @@ async function loadCatalog() {
     }
     catalog.items.sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
     itemsById = new Map(catalog.items.map((item) => [item.id, item]));
+    const linkedHero = !shared && /^\d+$/.test(heroFromLink ?? '') &&
+      catalog.heroes.find((hero) => hero.id === Number(heroFromLink));
+    if (linkedHero) {
+      build = emptyBuild(entityRef(linkedHero));
+      activeId = null;
+    }
     if (!build.hero) {
       build.hero = entityRef(catalog.heroes.find((hero) => hero.name === 'Wraith') ?? catalog.heroes[0]);
     }
