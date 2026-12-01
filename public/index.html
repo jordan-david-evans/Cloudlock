@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Plan and share Deadlock builds with current heroes, shop items and abilities.">
+  <meta name="theme-color" content="#151813">
+  <title>Cloudlock — Deadlock Build Planner</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#planner">Skip to planner</a>
+  <header class="topbar">
+    <div class="shell topbar-content">
+      <a class="brand" href="/" aria-label="Cloudlock home"><span class="brand-mark" aria-hidden="true"><i></i></span><span>CLOUDLOCK</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#planner" class="nav-current">Build planner</a>
+        <button type="button" data-action="library">My builds <span id="library-count" hidden></span></button>
+      </nav>
+      <div class="data-status" id="data-status" data-state="loading" role="status">Connecting to Deadlock API</div>
+    </div>
+  </header>
+
+  <main class="shell" id="planner">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">DEADLOCK TOOLS</p>
+        <h1 id="page-title">Build Planner<span>.</span></h1>
+      </div>
+      <button class="button outline" type="button" data-action="new" data-ready disabled><span aria-hidden="true">＋</span> New build</button>
+    </section>
+
+    <div id="load-error" class="error-banner" hidden>
+      <p id="load-message"></p>
+      <button class="button outline" type="button" data-action="retry">Retry</button>
+    </div>
+
+    <div class="layout">
+      <div class="editor">
+        <section class="build-hero" aria-label="Build details">
+          <div id="hero-art" class="hero-art" aria-hidden="true"></div>
+          <div class="build-heading">
+            <button class="hero-selector" aria-label="Choose hero" id="hero-select" type="button" data-action="heroes" data-ready disabled>
+              <span id="hero-selector-label">Choose hero</span><span class="chevron" aria-hidden="true"></span>
+            </button>
+            <label class="sr-only" for="build-name">Build name</label>
+            <input id="build-name" class="build-name" maxlength="70" placeholder="Untitled build" autocomplete="off" data-ready disabled>
+            <p id="hero-role" class="hero-role">Choose a hero to start planning.</p>
+          </div>
+          <div class="build-actions">
+            <button type="button" class="button outline" data-action="save" data-ready disabled>Save build</button>
+            <button type="button" class="button primary" data-action="share" data-ready disabled><span class="link-icon" aria-hidden="true"></span> Share build</button>
+          </div>
+        </section>
+
+        <section class="panel purchase-panel" aria-labelledby="purchase-heading">
+          <div class="section-top">
+            <div><h2 id="purchase-heading">Item build</h2><p>Set your purchase order for each stage.</p></div>
+            <div class="total"><span>EST. TOTAL SOULS</span><strong id="build-total">0</strong></div>
+          </div>
+          <div id="stages" class="stages"></div>
+          <p id="build-warning" class="build-warning" hidden></p>
+        </section>
+
+        <section class="panel ability-panel" aria-labelledby="ability-heading">
+          <div class="section-top">
+            <div><h2 id="ability-heading">Ability order</h2><p>Click abilities in the order you want to unlock and upgrade them.</p></div>
+            <button class="button text-button" type="button" data-action="undo-ability" id="undo-ability" disabled>Undo last</button>
+          </div>
+          <div class="abilities" id="abilities"></div>
+          <ol id="ability-path" class="ability-path" aria-label="Planned ability order"></ol>
+          <p class="empty-abilities" id="empty-abilities">Your ability order will appear here.</p>
+        </section>
+
+        <section class="panel notes-panel" aria-labelledby="notes-label">
+          <label id="notes-label" for="notes">Build notes</label>
+          <textarea rows="3" id="notes" maxlength="1000" placeholder="Matchups, power spikes, or when to change the plan…" data-ready disabled></textarea>
+        </section>
+      </div>
+
+      <aside class="panel catalog" id="catalog" aria-labelledby="catalog-heading">
+        <div class="catalog-controls">
+          <div class="catalog-title"><h2 id="catalog-heading">Item catalog</h2><span id="catalog-count"></span></div>
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true"></span>
+            <label for="item-search" class="sr-only">Search items</label>
+            <input id="item-search" type="search" autocomplete="off" placeholder="Search items…" data-ready disabled>
+          </div>
+          <div class="category-group" aria-label="Filter item category" role="group" id="categories">
+            <button data-category="all" type="button" aria-pressed="true" data-ready disabled>All</button>
+            <button data-category="weapon" type="button" aria-pressed="false" data-ready disabled>Weapon</button>
+            <button data-category="vitality" type="button" aria-pressed="false" data-ready disabled>Vitality</button>
+            <button data-category="spirit" type="button" aria-pressed="false" data-ready disabled>Spirit</button>
+          </div>
+          <div class="filters">
+            <label for="add-stage">Add to</label>
+            <select id="add-stage" data-ready disabled>
+              <option value="0">Early game</option>
+              <option value="1">Mid game</option>
+              <option value="2">Late game</option>
+            </select>
+            <label for="tier-filter" class="sr-only">Filter tier</label>
+            <select id="tier-filter" data-ready disabled><option value="all">All tiers</option></select>
+          </div>
+        </div>
+        <div id="item-list" class="item-list" tabindex="0" aria-label="Matching items" aria-busy="true"><p class="catalog-empty">Loading the shop…</p></div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="shell footer">
+    <span>Cloudlock · An unofficial Deadlock build planner</span>
+    <a href="https://api.deadlock-api.com/docs" target="_blank" rel="noopener noreferrer">Data from Deadlock API</a>
+  </footer>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="dialog-top"><h2 id="modal-title"></h2><button type="button" class="icon-button" aria-label="Close dialog" data-action="close">×</button></div>
+    <div id="modal-body"></div>
+  </dialog>
+  <div id="announcement" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
