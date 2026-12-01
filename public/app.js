@@ -578,7 +578,9 @@ const actions = {
     $('catalog').scrollIntoView({ block: 'start' });
     if (!matchMedia('(pointer: coarse)').matches) $('item-search').focus({ preventScroll: true });
   },
-  jump: (element) => $(element.dataset.target)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+  jump: (element) => $(element.dataset.target)?.scrollIntoView({
+    block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+  }),
   'stage-picker': (element) => openStagePicker(Number(element.dataset.id)),
   'choose-add-stage': (element) => {
     setStage(Number(element.dataset.stage));

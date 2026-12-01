@@ -348,6 +348,12 @@ dialog::backdrop { background: #090d09b5; }
   .footer { flex-wrap: wrap; padding-block: 15px 20px; }
   .hero-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 380px) {
+  .stat-table { table-layout: fixed; }
+  .stat-table th, .stat-table td { padding-inline: 3px; overflow-wrap: anywhere; }
+  .stat-table th:first-child { width: 37%; }
+  .stat-table th:not(:first-child), .stat-table td, .stat-table .stat-delta { white-space: normal; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
