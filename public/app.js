@@ -1,6 +1,9 @@
 import {
-  STAGES, abilitySteps, cleanBuild, emptyBuild, estimatePurchases, readShare, shareHash
+  STAGES, abilitySteps, cleanBuild, emptyBuild, estimatePurchases, placePurchase, readShare, shareHash
 } from './build.js';
+import { calculateStats } from './analysis.js';
+import { abilityDetails, itemEffectsMarkup, purchaseImpact, renderAnalysis, text as escape } from './analysis-view.js';
+import { enablePlannerDrag } from './drag.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en');
@@ -16,6 +19,7 @@ let itemsById = new Map();
 let modalKind = '';
 let modalData = {};
 let announcementTimer;
+let purchasePlan;
 
 function load(key, fallback) {
   try {
@@ -44,11 +48,6 @@ function readLibrary() {
   });
 }
 
-function escape(value = '') {
-  const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(value).replace(/[&<>"']/g, (char) => chars[char]);
-}
-
 function img(src, className, lazy = true) {
   if (!src) return `<span class="${className} image-placeholder" aria-hidden="true"></span>`;
   return `<img src="${escape(src)}" class="${className}" alt="" decoding="async"${lazy ? ' loading="lazy"' : ''}>`;
@@ -56,6 +55,12 @@ function img(src, className, lazy = true) {
 
 function iconButton(action, label, symbol, attrs = '') {
   return `<button class="icon-button" type="button" data-action="${action}" aria-label="${escape(label)}" title="${escape(label)}" ${attrs}>${symbol}</button>`;
+}
+
+function grip(kind, value, name, action) {
+  return `<button class="grip" type="button" data-drag-kind="${kind}" data-drag-value="${value}"
+    data-drag-label="${escape(name)}" data-action="${action}" data-id="${value}"
+    aria-label="${escape('Drag or tap to move ' + name)}" title="Drag or tap to move"><span aria-hidden="true"></span></button>`;
 }
 
 function announce(message) {
@@ -107,7 +112,8 @@ function renderLibraryCount() {
 }
 
 function renderStages() {
-  const { prices, total, subtotals, missing } = estimatePurchases(build.stages, itemsById);
+  purchasePlan = estimatePurchases(build.stages, itemsById);
+  const { prices, total, subtotals, missing, purchases } = purchasePlan;
   $('build-total').textContent = missing ? `${number.format(total)}+` : number.format(total);
   $('build-total').title = 'Estimated spend after credit for previously purchased components';
   $('build-warning').hidden = missing === 0;
@@ -115,20 +121,24 @@ function renderStages() {
   $('stages').innerHTML = STAGES.map((title, stage) => {
     const active = stage === catalogState.stage;
     const entries = build.stages[stage];
-    return `<section class="stage ${active ? 'stage-active' : ''}" aria-label="${title}">
+    return `<section class="stage ${active ? 'stage-active' : ''}" aria-label="${title}"
+      data-drop-stage="${stage}" data-drop-count="${entries.length}">
       <div class="stage-heading">
         <span class="stage-dot" aria-hidden="true"></span><h3>${title}</h3>
         <span class="stage-cost">${number.format(subtotals[stage])}</span>
       </div>
-      ${entries.length ? `<ol class="purchase-list">${entries.map((entry) => {
+      ${entries.length ? `<ol class="purchase-list">${entries.map((entry, index) => {
         const item = itemsById.get(entry.id);
-        return `<li>
+        const name = item?.name ?? (entry.name || 'Unavailable item');
+        const credit = purchases.get(entry.id)?.discount;
+        return `<li data-item-step="${index}">
+          ${grip('item', entry.id, name, 'edit-item')}
           <button class="purchase-item" type="button" data-action="details" data-id="${entry.id}">
             ${img(item?.image, 'shop-icon ' + (item?.category ?? ''))}
-            <span><strong>${escape(item?.name ?? (entry.name || 'Unavailable item'))}</strong>
-            <small>${item ? number.format(prices.get(entry.id)) + ' souls' : 'Unavailable'}</small></span>
+            <span><strong>${escape(name)}</strong>
+            <small>${item ? number.format(prices.get(entry.id)) + ' souls' : 'Unavailable'}${credit ? ' <i title="Component credit applied" aria-hidden="true">↳</i>' : ''}</small></span>
           </button>
-          ${iconButton('edit-item', 'Move or remove ' + (item?.name ?? entry.name), '⋯', `data-id="${entry.id}"`)}
+          ${iconButton('edit-item', 'Move or remove ' + name, '⋯', `data-id="${entry.id}"`)}
         </li>`;
       }).join('')}</ol>` : ''}
       <button class="stage-add" type="button" data-action="browse-stage" data-stage="${stage}" ${catalog ? '' : 'disabled'}>
@@ -136,6 +146,20 @@ function renderStages() {
       </button>
     </section>`;
   }).join('');
+  $('drop-rail').innerHTML = STAGES.map((name, stage) => `<span data-drop-stage="${stage}"
+    data-drop-count="${build.stages[stage].length}">${name}</span>`).join('');
+  if (catalog) renderBuildStats();
+}
+
+function scenario() {
+  return {
+    stage: Number($('analysis-stage').value),
+    earned: $('earned-souls').value ? Math.max(0, Math.min(999999, Number($('earned-souls').value))) : null
+  };
+}
+
+function renderBuildStats() {
+  renderAnalysis({ hero: currentHero(), purchasePlan, itemsById, ...scenario() });
 }
 
 function renderAbilities() {
@@ -147,14 +171,15 @@ function renderAbilities() {
     const canLevel = count < ability.ranks.length + (ability.startTrained ? 0 : 1);
     const next = count || ability.startTrained ? `Rank ${rank + 1}` : 'Unlock';
     const description = count || ability.startTrained ? ability.ranks[rank] : ability.description;
-    return `<button class="ability" type="button" data-action="ability" data-id="${ability.id}"
+    return `<div class="ability-card"><button class="ability" type="button" data-action="ability" data-id="${ability.id}"
         aria-disabled="${!canLevel}" title="${escape(description || ability.description)}">
         ${img(ability.image, 'ability-icon')}
         <span class="ability-label"><strong>${escape(ability.name)}</strong>
         <small>${canLevel ? next : 'Max rank'}</small></span>
-      </button>`;
+      </button>${iconButton('ability-details', 'View ' + ability.name + ' stats', 'i', `data-id="${ability.id}"`)}</div>`;
   }).join('');
-  $('ability-path').innerHTML = steps.map((step) => `<li>
+  $('ability-path').innerHTML = steps.map((step, index) => `<li data-ability-step="${index}">
+    ${grip('ability', index, step.name || 'Unknown ability', 'edit-ability')}
     ${img(step.image, 'step-icon')}<span>${escape(step.name || 'Unknown ability')} <small>${step.label}</small></span>
   </li>`).join('');
   $('empty-abilities').textContent = abilities.length ? 'Your ability order will appear here.' : 'Choose a hero with abilities to plan an order.';
@@ -170,13 +195,14 @@ function renderCatalog() {
   const filtered = catalog.items.filter((item) =>
     (catalogState.category === 'all' || item.category === catalogState.category) &&
     (tier === 'all' || String(item.tier) === tier) &&
-    (!query || item.name.toLowerCase().includes(query)));
+    (!query || item.search.includes(query)));
   const list = $('item-list');
   const focused = document.activeElement?.closest('.catalog-item button');
   $('catalog-count').textContent = `${filtered.length} ${filtered.length === 1 ? 'item' : 'items'}`;
   list.innerHTML = filtered.length ? filtered.map((item) => {
     const selected = inBuild.has(item.id);
     return `<div class="catalog-item ${item.category}">
+      ${grip('catalog', item.id, item.name, 'stage-picker')}
       <button class="item-info" type="button" data-action="details" data-id="${item.id}">
         ${img(item.image, 'shop-icon ' + item.category)}
         <span class="item-label"><strong>${escape(item.name)}</strong><small>Tier ${escape(item.tier)} <span aria-hidden="true">·</span> ${item.category}</small></span>
@@ -204,11 +230,15 @@ async function loadCatalog() {
   $('data-status').dataset.state = 'loading';
   $('data-status').textContent = 'Connecting to Deadlock API';
   try {
-    const response = await fetch('/api/catalog');
+    const response = await fetch('/api/catalog?schema=4');
     if (!response.ok) throw new Error('Catalog unavailable');
     const data = await response.json();
     if (!data.heroes?.length || !data.items?.length) throw new Error('Catalog unavailable');
     catalog = data;
+    for (const item of catalog.items) {
+      item.search = [item.name, ...item.stats.map((stat) => stat.label),
+        ...(item.effects ?? []).map((effect) => effect.text)].join(' ').toLowerCase();
+    }
     catalog.items.sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
     itemsById = new Map(catalog.items.map((item) => [item.id, item]));
     if (!build.hero) {
@@ -317,15 +347,27 @@ function showDetails(id) {
   }
   const location = locateItem(id);
   const components = item.components.map((component) => itemsById.get(component)?.name).filter(Boolean);
+  const stages = build.stages.slice(0, catalogState.stage + 1).map((stage) => [...stage]);
+  if (!location) stages.at(-1).push(entityRef(item));
+  const purchase = location ? purchasePlan.purchases.get(id) : estimatePurchases(stages, itemsById).purchases.get(id);
   openModal('details', item.name, `
     <div class="detail-meta ${item.category}">${img(item.image, 'shop-icon ' + item.category, false)}
-      <div><strong>${number.format(item.cost)} souls</strong><br><span>Tier ${item.tier} · ${item.category} · ${item.active ? 'Active' : 'Passive'}</span></div></div>
-    ${item.description ? `<p>${escape(item.description)}</p>` : ''}
+      <div><strong>${number.format(item.cost)} souls</strong><br><span>Tier ${item.tier} · ${item.category} · ${item.active ? 'Active' : 'Passive'}</span></div>
+      ${location ? `<button type="button" class="button outline" data-action="edit-item" data-id="${id}">Move or remove</button>`
+      : `<button type="button" class="button primary" data-action="add-item" data-id="${id}">Add to ${STAGES[catalogState.stage].toLowerCase()}</button>`}</div>
     ${components.length ? `<p><strong>Components</strong> · ${escape(components.join(', '))}</p>` : ''}
-    ${item.stats.length ? `<dl class="stats">${item.stats.map((stat) =>
-      `<div><dt>${escape(stat.label)}</dt><dd>${escape(stat.value)}</dd></div>`).join('')}</dl>` : ''}
-    <div class="dialog-actions">${location ? `<button type="button" class="button outline" data-action="edit-item" data-id="${id}">Move or remove</button>`
-      : `<button type="button" class="button primary" data-action="add-item" data-id="${id}">Add to ${STAGES[catalogState.stage].toLowerCase()}</button>`}</div>`);
+    ${purchaseImpact(currentHero(), purchase, itemsById, scenario().earned,
+      location ? 'Purchase impact' : `Added in ${STAGES[catalogState.stage].toLowerCase()}`)}
+    ${itemEffectsMarkup(item)}`);
+}
+
+function openStagePicker(id) {
+  if (locateItem(id)) return showItemOrder(id);
+  const item = itemsById.get(id);
+  if (!item) return;
+  openModal('add-to-stage', item.name, `<p>Choose where to add this purchase.</p>
+    <div class="dialog-actions">${STAGES.map((label, stage) =>
+      `<button type="button" class="button outline" data-action="choose-add-stage" data-stage="${stage}" data-id="${id}">${label}</button>`).join('')}</div>`);
 }
 
 function showItemOrder(id) {
@@ -375,7 +417,59 @@ function addAbility(id) {
   build.abilityOrder.push(entityRef(ability));
   saveDraft();
   renderAbilities();
-  $('abilities').querySelector(`[data-id="${id}"]`)?.focus({ preventScroll: true });
+  $('abilities').querySelector(`[data-action="ability"][data-id="${id}"]`)?.focus({ preventScroll: true });
+}
+
+function showAbilityStats(id, rank) {
+  const hero = currentHero();
+  const ability = hero?.abilities.find((entry) => entry.id === id);
+  if (!ability) return;
+  const { stage, earned } = scenario();
+  const owned = (purchasePlan.snapshots[stage]?.owned ?? []).map((itemId) => itemsById.get(itemId)).filter(Boolean);
+  const plannedRanks = abilitySteps(build.abilityOrder, hero.abilities)
+    .filter((step) => step.id === id).map((step) => step.rank ?? 0);
+  const selected = Number.isInteger(rank) ? rank : Math.max(0, ...plannedRanks);
+  const updating = $('modal').open && modalKind === 'ability-details';
+  openModal('ability-details', ability.name, abilityDetails(ability, selected,
+    calculateStats(hero, owned, earned ?? 0), calculateStats(hero)));
+  if (updating) $('modal').querySelector(`[data-rank="${selected}"]`)?.focus();
+}
+
+function moveAbility(source, index) {
+  if (!build.abilityOrder[source] || index < 0 || index === source) return;
+  const [entry] = build.abilityOrder.splice(source, 1);
+  build.abilityOrder.splice(index, 0, entry);
+  saveDraft();
+  renderAbilities();
+  announce(`Moved ${entry.name} to step ${index + 1}.`);
+}
+
+function showAbilityOrder(index) {
+  const entry = build.abilityOrder[index];
+  if (!entry) return;
+  openModal('ability-order', entry.name || 'Ability step', `<p>Step ${index + 1} of ${build.abilityOrder.length}</p>
+    <div class="dialog-actions order-actions">
+      <button type="button" class="button outline" data-action="shift-ability" data-offset="-1" ${index === 0 ? 'disabled' : ''}>Move earlier</button>
+      <button type="button" class="button outline" data-action="shift-ability" data-offset="1" ${index === build.abilityOrder.length - 1 ? 'disabled' : ''}>Move later</button>
+      <button type="button" class="button danger" data-action="remove-ability">Remove step</button>
+    </div>`, { index });
+}
+
+function plannerDrop(kind, value, target) {
+  let index = target.index + (target.after ? 1 : 0);
+  if (kind === 'ability') {
+    if (value < index) index--;
+    moveAbility(value, index);
+    return;
+  }
+  const location = locateItem(value);
+  if (location?.stage === target.stage && location.index < index) index--;
+  const item = location ? build.stages[location.stage][location.index] : itemsById.get(value);
+  if (!item || !placePurchase(build.stages, entityRef(item), target.stage, index)) return;
+  saveDraft();
+  setStage(target.stage);
+  renderCatalog();
+  announce(`${location ? 'Moved' : 'Added'} ${item.name} to ${STAGES[target.stage].toLowerCase()}.`);
 }
 
 function saveBuild() {
@@ -481,8 +575,15 @@ const actions = {
   'pick-hero': (element) => pickHero(Number(element.dataset.id)),
   'browse-stage': (element) => {
     setStage(Number(element.dataset.stage));
-    $('item-search').focus();
-    $('catalog').scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    $('catalog').scrollIntoView({ block: 'start' });
+    if (!matchMedia('(pointer: coarse)').matches) $('item-search').focus({ preventScroll: true });
+  },
+  jump: (element) => $(element.dataset.target)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+  'stage-picker': (element) => openStagePicker(Number(element.dataset.id)),
+  'choose-add-stage': (element) => {
+    setStage(Number(element.dataset.stage));
+    $('modal').close();
+    addItem(Number(element.dataset.id));
   },
   'add-item': (element) => addItem(Number(element.dataset.id)),
   details: (element) => showDetails(Number(element.dataset.id)),
@@ -490,6 +591,21 @@ const actions = {
   'shift-item': (element) => changeItem('shift', Number(element.dataset.offset)),
   'remove-item': () => changeItem('remove'),
   ability: (element) => addAbility(Number(element.dataset.id)),
+  'ability-details': (element) => showAbilityStats(Number(element.dataset.id),
+    element.dataset.rank == null ? undefined : Number(element.dataset.rank)),
+  'edit-ability': (element) => showAbilityOrder(Number(element.dataset.id)),
+  'shift-ability': (element) => {
+    const index = modalData.index + Number(element.dataset.offset);
+    moveAbility(modalData.index, index);
+    showAbilityOrder(index);
+  },
+  'remove-ability': () => {
+    build.abilityOrder.splice(modalData.index, 1);
+    saveDraft();
+    renderAbilities();
+    $('modal').close();
+    $('abilities').querySelector('button')?.focus({ preventScroll: true });
+  },
   'undo-ability': () => {
     build.abilityOrder.pop();
     renderAbilities();
@@ -527,6 +643,8 @@ for (const id of ['item-search', 'tier-filter']) {
   });
 }
 $('add-stage').addEventListener('change', (event) => setStage(Number(event.target.value)));
+$('analysis-stage').addEventListener('change', renderBuildStats);
+$('earned-souls').addEventListener('input', renderBuildStats);
 $('build-name').addEventListener('input', (event) => {
   build.name = event.target.value;
   saveDraft();
@@ -551,5 +669,6 @@ window.addEventListener('hashchange', () => {
 });
 
 renderBuild();
+enablePlannerDrag(plannerDrop);
 loadCatalog();
 if (!shared && location.hash.startsWith('#build=')) announce('This build link could not be opened.');

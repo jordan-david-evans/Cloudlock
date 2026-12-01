@@ -58,15 +58,22 @@ export function estimatePurchases(stages, itemsById) {
   const owned = new Set();
   const subtotals = [];
   const prices = new Map();
+  const purchases = new Map();
+  const snapshots = [];
   let missing = 0;
+  let total = 0;
+  let listTotal = 0;
 
-  function credit(id, checked) {
-    if (checked.has(id)) return 0;
+  function collectCredit(id, checked, components) {
+    if (checked.has(id)) return;
     checked.add(id);
     const item = itemsById.get(id);
-    if (!item) return 0;
-    if (owned.delete(id)) return item.cost;
-    return item.components.reduce((sum, component) => sum + credit(component, checked), 0);
+    if (!item) return;
+    if (owned.delete(id)) {
+      components.push(item);
+      return;
+    }
+    for (const component of item.components) collectCredit(component, checked, components);
   }
 
   for (const stage of stages) {
@@ -77,16 +84,35 @@ export function estimatePurchases(stages, itemsById) {
         missing++;
         continue;
       }
+      const before = [...owned];
       const checked = new Set([id]);
-      const discount = item.components.reduce((sum, component) => sum + credit(component, checked), 0);
+      const components = [];
+      for (const component of item.components) collectCredit(component, checked, components);
+      const discount = Math.min(item.cost, components.reduce((sum, component) => sum + component.cost, 0));
       const price = Math.max(0, item.cost - discount);
       prices.set(id, price);
       subtotal += price;
+      total += price;
+      listTotal += item.cost;
       owned.add(id);
+      purchases.set(id, { price, discount, components, before, after: [...owned], total });
     }
     subtotals.push(subtotal);
+    snapshots.push({ owned: [...owned], total, listTotal, missing });
   }
-  return { subtotals, prices, missing, total: subtotals.reduce((sum, value) => sum + value, 0) };
+  return { subtotals, prices, purchases, snapshots, missing, total };
+}
+
+export function placePurchase(stages, item, stage, index) {
+  const source = stages.findIndex((entries) => entries.some((entry) => entry.id === item.id));
+  if (!stages[stage] || (source !== stage && stages[stage].length >= MAX_ITEMS)) return false;
+  if (source >= 0) {
+    const oldIndex = stages[source].findIndex((entry) => entry.id === item.id);
+    if (source === stage && oldIndex === index) return false;
+    stages[source].splice(oldIndex, 1);
+  }
+  stages[stage].splice(index, 0, item);
+  return true;
 }
 
 export function abilitySteps(order, abilities) {
@@ -98,6 +124,6 @@ export function abilitySteps(order, abilities) {
     times.set(entry.id, count + 1);
     const rank = ability?.startTrained ? count + 1 : count;
     if (!ability || rank > ability.ranks.length) return { ...entry, label: 'Unavailable' };
-    return { ...ability, label: rank === 0 ? 'Unlock' : `Rank ${rank}` };
+    return { ...ability, rank, label: rank === 0 ? 'Unlock' : `Rank ${rank}` };
   });
 }

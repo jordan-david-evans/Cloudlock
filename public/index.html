@@ -41,7 +41,6 @@
     </div>
 
     <div class="layout">
-      <div class="editor">
         <section class="build-hero" aria-label="Build details">
           <div id="hero-art" class="hero-art" aria-hidden="true"></div>
           <div class="build-heading">
@@ -58,30 +57,14 @@
           </div>
         </section>
 
-        <section class="panel purchase-panel" aria-labelledby="purchase-heading">
+        <section class="panel purchase-panel" id="purchases" aria-labelledby="purchase-heading">
           <div class="section-top">
-            <div><h2 id="purchase-heading">Item build</h2><p>Set your purchase order for each stage.</p></div>
+            <div><h2 id="purchase-heading">Item build</h2><p>Drag the grip to reorder or move a purchase.</p></div>
             <div class="total"><span>EST. TOTAL SOULS</span><strong id="build-total">0</strong></div>
           </div>
           <div id="stages" class="stages"></div>
           <p id="build-warning" class="build-warning" hidden></p>
         </section>
-
-        <section class="panel ability-panel" aria-labelledby="ability-heading">
-          <div class="section-top">
-            <div><h2 id="ability-heading">Ability order</h2><p>Click abilities in the order you want to unlock and upgrade them.</p></div>
-            <button class="button text-button" type="button" data-action="undo-ability" id="undo-ability" disabled>Undo last</button>
-          </div>
-          <div class="abilities" id="abilities"></div>
-          <ol id="ability-path" class="ability-path" aria-label="Planned ability order"></ol>
-          <p class="empty-abilities" id="empty-abilities">Your ability order will appear here.</p>
-        </section>
-
-        <section class="panel notes-panel" aria-labelledby="notes-label">
-          <label id="notes-label" for="notes">Build notes</label>
-          <textarea rows="3" id="notes" maxlength="1000" placeholder="Matchups, power spikes, or when to change the plan…" data-ready disabled></textarea>
-        </section>
-      </div>
 
       <aside class="panel catalog" id="catalog" aria-labelledby="catalog-heading">
         <div class="catalog-controls">
@@ -89,7 +72,7 @@
           <div class="search-wrap">
             <span class="search-icon" aria-hidden="true"></span>
             <label for="item-search" class="sr-only">Search items</label>
-            <input id="item-search" type="search" autocomplete="off" placeholder="Search items…" data-ready disabled>
+            <input id="item-search" type="search" autocomplete="off" placeholder="Search items or stats…" data-ready disabled>
           </div>
           <div class="category-group" aria-label="Filter item category" role="group" id="categories">
             <button data-category="all" type="button" aria-pressed="true" data-ready disabled>All</button>
@@ -110,6 +93,41 @@
         </div>
         <div id="item-list" class="item-list" tabindex="0" aria-label="Matching items" aria-busy="true"><p class="catalog-empty">Loading the shop…</p></div>
       </aside>
+
+      <section class="panel ability-panel" aria-labelledby="ability-heading">
+        <div class="section-top">
+          <div><h2 id="ability-heading">Ability order</h2><p>Tap an ability to add a step. Drag steps to reorder them.</p></div>
+          <button class="button text-button" type="button" data-action="undo-ability" id="undo-ability" disabled>Undo last</button>
+        </div>
+        <div class="abilities" id="abilities"></div>
+        <ol id="ability-path" class="ability-path" aria-label="Planned ability order"></ol>
+        <p class="empty-abilities" id="empty-abilities">Your ability order will appear here.</p>
+      </section>
+
+      <section class="panel analysis-panel" id="analysis" aria-labelledby="analysis-heading">
+        <div class="section-top analysis-top">
+          <div><h2 id="analysis-heading">Build stats</h2><p>Compare base stats with items and boons.</p></div>
+          <div class="analysis-controls">
+            <label for="analysis-stage">Items through
+              <select id="analysis-stage" data-ready disabled>
+                <option value="-1">No items</option>
+                <option value="0">Early game</option>
+                <option value="1">Mid game</option>
+                <option value="2" selected>Late game</option>
+              </select>
+            </label>
+            <label for="earned-souls">Souls earned
+              <input id="earned-souls" type="number" min="0" max="999999" step="1" inputmode="numeric" placeholder="0" data-ready disabled>
+            </label>
+          </div>
+        </div>
+        <div id="analysis-body"><p class="analysis-empty">Loading hero stats…</p></div>
+      </section>
+
+      <section class="panel notes-panel" aria-labelledby="notes-label">
+        <label id="notes-label" for="notes">Build notes</label>
+        <textarea rows="3" id="notes" maxlength="1000" placeholder="Matchups, power spikes, or when to change the plan…" data-ready disabled></textarea>
+      </section>
     </div>
   </main>
 
@@ -117,6 +135,13 @@
     <span>Cloudlock · An unofficial Deadlock build planner</span>
     <a href="https://api.deadlock-api.com/docs" target="_blank" rel="noopener noreferrer">Data from Deadlock API</a>
   </footer>
+
+  <nav class="quick-nav" aria-label="Planner shortcuts">
+    <button type="button" data-action="jump" data-target="purchases">Build</button>
+    <button type="button" data-action="jump" data-target="catalog">Shop</button>
+    <button type="button" data-action="jump" data-target="analysis">Stats</button>
+  </nav>
+  <div class="drop-rail" id="drop-rail" aria-hidden="true" hidden></div>
 
   <dialog id="modal" aria-labelledby="modal-title">
     <div class="dialog-top"><h2 id="modal-title"></h2><button type="button" class="icon-button" aria-label="Close dialog" data-action="close">×</button></div>
