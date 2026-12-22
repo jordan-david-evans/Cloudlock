@@ -54,3 +54,18 @@ test('ability ranks alter the property and spirit coefficient once', () => {
   assert.equal(abilityNumbers(ability, 0, { spirit: 20 })[0].estimate, 60);
   assert.equal(abilityNumbers(ability, 2, { spirit: 20 })[0].estimate, 100);
 });
+
+test('multiply upgrades read base bonuses as percentages and scale bonuses as factors', () => {
+  const upgraded = (stat, ...changes) => abilityNumbers({ stats: [{ key: 'Value', ...stat }],
+    rankChanges: [changes.map(([type, bonus]) => ({ key: 'Value', type, bonus }))] }, 1, { spirit: 100 })[0].estimate;
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} should be ${expected}`);
+  const spirit = { coefficient: 0.13, scale: 'ETechPower' };
+  // Lash's Ground Strike: "Damage Per Meter +120%".
+  close(upgraded({ amount: 5.5 }, ['EMultiplyBase', 120]), 12.1);
+  // Baba's Brew: "+33.33% Brew Effectiveness", on a silence and on damage that also scales with spirit.
+  close(upgraded({ amount: 2.75 }, ['EMultiplyBase', 33.33]), 3.666575);
+  close(upgraded({ amount: 12, ...spirit }, ['EMultiplyBase', 33.33], ['EMultiplyScale', 1.3333]), 15.9996 + 17.3329);
+  // A scale bonus is already a factor, and zero removes the scaling.
+  close(upgraded({ amount: 12, ...spirit }, ['EMultiplyScale', 1.15]), 12 + 14.95);
+  close(upgraded({ amount: 12, ...spirit }, ['EMultiplyScale', 0]), 12);
+});

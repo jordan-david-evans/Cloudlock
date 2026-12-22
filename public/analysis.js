@@ -211,7 +211,8 @@ export function abilityNumbers(ability, rank, values) {
       if (change.key !== stat.key) continue;
       if (change.type === 'EAddToBase') base += change.bonus;
       if (change.type === 'EAddToScale') coefficient += change.bonus;
-      if (change.type === 'EMultiplyBase') base *= change.bonus;
+      // The API gives base multipliers as percentage increases, but scale multipliers as plain factors.
+      if (change.type === 'EMultiplyBase') base *= factor(change.bonus);
       if (change.type === 'EMultiplyScale') coefficient *= change.bonus;
     }
     let estimate = base;
