@@ -1,4 +1,5 @@
-import { SITE, heroDirectory, heroPage, heroRoutes, missingHero, sitemap } from './seo.js';
+import { SITE, heroDirectory, heroPage, heroRoutes, missingHero, missingRanking, sitemap } from './seo.js';
+import { buildRankings, heroStandings, rankingPaths, renderStats } from './rankings.js';
 
 const API = 'https://api.deadlock-api.com/v1/assets';
 const SITE_HOST = new URL(SITE).hostname;
@@ -98,6 +99,10 @@ function heroNumbers(hero, primary) {
     'damage_falloff_end_range', 'crit_bonus_start', 'crit_bonus_end']) {
     if (Number.isFinite(primary?.weapon_info?.[key])) weapon[key] = primary.weapon_info[key];
   }
+  if (primary?.weapon_info?.reload_single_bullets === true) {
+    weapon.reload_per_shell = true;
+    weapon.reload_delay = primary.weapon_info.reload_single_bullets_initial_delay || 0;
+  }
   const boons = Object.fromEntries(Object.entries(hero.standard_level_up_upgrades ?? {})
     .filter(([, amount]) => Number.isFinite(amount))
     .map(([key, amount]) => [key.replace(/^MODIFIER_VALUE_/, ''), amount]));
@@ -116,6 +121,12 @@ function heroNumbers(hero, primary) {
       boon: entry.use_standard_upgrade === true
     })).sort((a, b) => a.souls - b.souls);
   return { base, weapon, boons, scale, investments, levels };
+}
+
+function weaponName(primary) {
+  const name = plainText(primary?.name);
+  // The API uses the generic stat label or class name when a weapon has no name.
+  return name === 'Gun Damage' || name === primary?.class_name ? '' : name;
 }
 
 export function normalizeCatalog(heroes, items) {
@@ -157,6 +168,7 @@ export function normalizeCatalog(heroes, items) {
       portrait: imageUrl(hero.images?.icon_image_small_webp, hero.images?.icon_image_small),
       artwork: imageUrl(hero.images?.icon_hero_card_webp, hero.images?.icon_hero_card),
       background: imageUrl(hero.images?.background_image_webp, hero.images?.background_image),
+      weaponName: weaponName(weaponsByClass.get(hero.items?.weapon_primary)),
       ...heroNumbers(hero, weaponsByClass.get(hero.items?.weapon_primary)),
       abilities: Object.entries(hero.items ?? {})
         .filter(([key]) => /^signature\d+$/.test(key))
@@ -226,7 +238,7 @@ function catalogResponse(catalog, status, method) {
 }
 
 async function getCatalog(request, context) {
-  const key = new Request(new URL('/api/catalog-cache-v4', request.url));
+  const key = new Request(new URL('/api/catalog-cache-v5', request.url));
   const cache = globalThis.caches?.default;
   let previous;
   try {
@@ -264,25 +276,31 @@ function publicContent(request, body, { status = 200, xml = false, fresh = true 
     'Referrer-Policy': 'strict-origin-when-cross-origin'
   };
   if (!xml) {
-    headers['Content-Security-Policy'] = "default-src 'self'; script-src https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.deadlock-api.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.deadlock-api.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
   }
   return new Response(request.method === 'HEAD' ? null : body, { status, headers });
 }
 
 function publicPath(path) {
   if (path === '/index.html') return '/';
-  return path.replace(/^(\/heroes(?:\/[^/]+)?)\/$/, '$1');
+  return path.replace(/^(\/(?:heroes|stats)(?:\/[^/]+)?)\/$/, '$1');
 }
 
-async function serveHeroContent(request, context, pathname) {
+async function serveReference(request, context, pathname) {
   const { catalog, status } = await getCatalog(request, context);
   const routes = heroRoutes(catalog.heroes);
   const fresh = status === 'fresh';
-  if (pathname === '/sitemap.xml') return publicContent(request, sitemap(routes), { xml: true, fresh });
+  if (pathname === '/sitemap.xml') {
+    return publicContent(request, sitemap(routes, rankingPaths(buildRankings(catalog))), { xml: true, fresh });
+  }
+  if (pathname === '/stats' || pathname.startsWith('/stats/')) {
+    const body = renderStats(catalog, pathname);
+    return body ? publicContent(request, body, { fresh }) : publicContent(request, missingRanking(), { status: 404 });
+  }
   if (pathname === '/heroes') return publicContent(request, heroDirectory(routes), { fresh });
   const route = routes.find(({ path }) => path === pathname);
   if (!route) return publicContent(request, missingHero(), { status: 404 });
-  return publicContent(request, heroPage(route), { fresh });
+  return publicContent(request, heroPage(route, heroStandings(buildRankings(catalog), route.hero.id)), { fresh });
 }
 
 export default {
@@ -290,7 +308,7 @@ export default {
     const url = new URL(request.url);
     const { pathname, hostname } = url;
     const api = pathname === '/api/catalog';
-    const reference = pathname === '/heroes' || pathname.startsWith('/heroes/') || pathname === '/sitemap.xml';
+    const reference = /^\/(?:heroes|stats)(?:\/|$)/.test(pathname) || pathname === '/sitemap.xml';
     if (api || reference) {
       if (!['GET', 'HEAD'].includes(request.method)) {
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
@@ -311,7 +329,7 @@ export default {
         const { catalog, status } = await getCatalog(request, context);
         return catalogResponse(catalog, status, request.method);
       }
-      if (reference) return await serveHeroContent(request, context, pathname);
+      if (reference) return await serveReference(request, context, pathname);
     } catch (error) {
       console.warn('Deadlock Build catalog lookup failed', error.message);
       return temporarilyUnavailable(request, api);
