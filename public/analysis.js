@@ -82,7 +82,8 @@ export function investmentAt(hero, owned) {
   });
 }
 
-function knownModifier(item, stat) {
+/** The modelled stat this bonus permanently adds to, or null for triggered and scoped effects. */
+export function alwaysOn(item, stat) {
   if (stat.amount == null || stat.conditional || stat.scale === 'ELevelUpBoons') return null;
   const modifier = BATTLE_MODIFIERS[stat.modifier];
   if (!modifier || (stat.condition && !SCOPED_MODIFIERS.has(modifier))) return null;
@@ -102,7 +103,7 @@ function allModifiers(items) {
   for (const item of items) {
     const extra = [];
     for (const stat of item.stats ?? []) {
-      const key = knownModifier(item, stat);
+      const key = alwaysOn(item, stat);
       if (!key) {
         extra.push(stat);
         continue;
@@ -149,7 +150,10 @@ export function calculateStats(hero, owned = [], earned = 0) {
   const weaponDps = safeProduct(shotDamage, shotRate);
   const rawAmmo = safeProduct(safeSum(weapon.clip_size, scaled('EClipSize')), factor(get('ammo')));
   const ammo = Number.isFinite(rawAmmo) ? Math.max(1, Math.round(rawAmmo)) : undefined;
-  const reload = safeProduct(weapon.reload_duration, 1 / Math.max(.1, (base.reload_speed ?? 1) + pct(get('reloadSpeed'))));
+  // Some weapons load one shell at a time, so their duration applies to each round.
+  const emptyReload = weapon.reload_per_shell && ammo
+    ? weapon.reload_delay + weapon.reload_duration * ammo : weapon.reload_duration;
+  const reload = safeProduct(emptyReload, 1 / Math.max(.1, (base.reload_speed ?? 1) + pct(get('reloadSpeed'))));
   const recovery = weapon.shots_per_second_with_reload > 0 && weapon.shots_per_second > 0
     ? Math.max(0, weapon.clip_size / weapon.shots_per_second_with_reload -
       weapon.clip_size / weapon.shots_per_second - weapon.reload_duration) : 0;

@@ -5,13 +5,17 @@ const BRAND = 'Deadlock Build';
 const CARD = SITE + '/deadlock-build-card.jpg';
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 
-function escape(value) {
+export function escape(value) {
   const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   return String(value ?? '').replace(/[&<>"']/g, (char) => chars[char]);
 }
 
-function image(src, classes, extras = '') {
+export function image(src, classes, extras = '') {
   return src ? `<img class="${classes}" src="${escape(src)}" alt="" decoding="async" ${extras}>` : '';
+}
+
+export function amount(value, unit = '') {
+  return number.format(value) + unit;
 }
 
 function slug(name) {
@@ -30,7 +34,8 @@ export function heroRoutes(heroes) {
   }).sort((a, b) => a.hero.name.localeCompare(b.hero.name));
 }
 
-function layout({ title, heading, description, path, content, crumbs, robots = 'max-image-preview:large' }) {
+export function layout({ title, heading, description, path, content, crumbs, section = 'heroes', script = '', robots = 'max-image-preview:large' }) {
+  const navLink = (href, label, key) => `<a href="${href}"${section === key ? ' class="nav-current"' : ''}>${label}</a>`;
   const canonical = path ? SITE + path : '';
   const breadcrumb = crumbs && JSON.stringify({
     '@context': 'https://schema.org', '@type': 'BreadcrumbList',
@@ -64,13 +69,14 @@ function layout({ title, heading, description, path, content, crumbs, robots = '
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&amp;family=DM+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  ${script ? `<script type="module" src="${script}"></script>` : ''}
 </head>
 <body class="reference-body">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topbar">
     <div class="shell topbar-content">
       <a class="brand" href="/" aria-label="Deadlock Build home"><span class="brand-mark" aria-hidden="true"><i></i></span><span>DEADLOCK BUILD</span></a>
-      <nav aria-label="Main navigation"><a href="/">Build planner</a><a href="/heroes" class="nav-current">Heroes</a></nav>
+      <nav aria-label="Main navigation"><a href="/">Build planner</a>${navLink('/heroes', 'Heroes', 'heroes')}${navLink('/stats', 'Stats', 'stats')}</nav>
     </div>
   </header>
   <main class="shell reference" id="main">
@@ -104,8 +110,9 @@ export function heroDirectory(routes) {
 }
 
 function statList(rows) {
-  return `<dl class="stats reference-stats">${rows.map(([label, value]) =>
-    `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
+  return `<dl class="stats reference-stats">${rows.map(([label, value, standing]) =>
+    `<div><dt>${escape(label)}</dt><dd>${escape(value)}${standing
+      ? ` <a href="${standing.path}" title="${escape(standing.title)}">${standing.text}</a>` : ''}</dd></div>`).join('')}</dl>`;
 }
 
 function abilities(hero) {
@@ -124,15 +131,16 @@ function abilities(hero) {
   }).join('');
 }
 
-export function heroPage({ hero, path }) {
+export function heroPage({ hero, path }, standings = {}) {
   const { values } = calculateStats(hero);
   const list = [
-    ['Max health', values.health], ['Weapon DPS', values.weaponDps, ' /s'],
-    ['Bullet damage', values.bulletDamage], ['Magazine', values.ammo],
-    ['Move speed', values.move, ' m/s'], ['Sprint speed', values.sprint, ' m/s'],
-    ['Health regen', values.regen, ' /s'], ['Stamina', values.stamina],
-    ['Bullet resist', values.bulletResist, '%'], ['Spirit resist', values.spiritResist, '%']
-  ].filter(([, value]) => Number.isFinite(value)).map(([label, value, unit = '']) => [label, number.format(value) + unit]);
+    ['Max health', 'health'], ['Weapon DPS', 'weaponDps', ' /s'],
+    ['Bullet damage', 'bulletDamage'], ['Magazine', 'ammo'],
+    ['Move speed', 'move', ' m/s'], ['Sprint speed', 'sprint', ' m/s'],
+    ['Health regen', 'regen', ' /s'], ['Stamina', 'stamina'],
+    ['Bullet resist', 'bulletResist', '%'], ['Spirit resist', 'spiritResist', '%']
+  ].filter(([, key]) => Number.isFinite(values[key]))
+    .map(([label, key, unit]) => [label, amount(values[key], unit), standings[key]]);
   const lead = hero.role ? `<p class="reference-lead">${escape(hero.role)}</p>` : '';
   return layout({
     title: `${hero.name} Build Planner, Stats & Abilities`,
@@ -156,8 +164,8 @@ export function heroPage({ hero, path }) {
   });
 }
 
-export function sitemap(routes) {
-  const paths = ['/', '/heroes', ...routes.map(({ path }) => path)];
+export function sitemap(routes, extra = []) {
+  const paths = ['/', '/heroes', ...routes.map(({ path }) => path), ...extra];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths
     .map((path) => `  <url><loc>${SITE}${path}</loc></url>`).join('\n')}\n</urlset>\n`;
 }
@@ -168,5 +176,14 @@ export function missingHero() {
     description: 'Browse the current Deadlock roster to find another hero.',
     robots: 'noindex',
     content: '<p class="reference-lead">This hero isn’t in the current roster. <a href="/heroes">Browse playable Deadlock heroes</a>.</p>'
+  });
+}
+
+export function missingRanking() {
+  return layout({
+    title: 'Ranking unavailable', heading: 'Ranking unavailable', section: 'stats',
+    description: 'Browse the current Deadlock stat rankings.',
+    robots: 'noindex',
+    content: '<p class="reference-lead">There’s no ranking at this address. <a href="/stats">Browse Deadlock stat rankings</a>.</p>'
   });
 }

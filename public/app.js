@@ -235,7 +235,7 @@ async function loadCatalog() {
   $('data-status').dataset.state = 'loading';
   $('data-status').textContent = 'Connecting to Deadlock API';
   try {
-    const response = await fetch('/api/catalog?schema=4');
+    const response = await fetch('/api/catalog?schema=5');
     if (!response.ok) throw new Error('Catalog unavailable');
     const data = await response.json();
     if (!data.heroes?.length || !data.items?.length) throw new Error('Catalog unavailable');

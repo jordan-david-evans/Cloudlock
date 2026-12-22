@@ -25,6 +25,12 @@ npm run deploy
 
 The Worker serves the static site and exposes `GET /api/catalog`. It loads the latest hero, ability and item definitions from the public [Deadlock API](https://api.deadlock-api.com/docs). Requests refresh the catalogue after one hour. A Cloudflare location with a cached copy can keep serving it while the Worker retries an upstream failure. The cache retains entries for up to seven days. No Deadlock API key is required.
 
-The same catalogue renders the public hero directory, hero reference pages and XML sitemap at [deadlock-build.com](https://deadlock-build.com/).
+The same catalogue renders the public hero directory, hero reference pages, stat rankings and XML sitemap at [deadlock-build.com](https://deadlock-build.com/).
+
+### Stat rankings
+
+`/stats` links to a ranking page for each hero, weapon, item and ability stat, plus a hero stats spreadsheet. The pages are defined by the lists at the top of `src/rankings.js`. Add an entry there to publish a page; its directory card, related links and sitemap entry follow from it. Rankings with fewer than three rows, or where every row ties, are left out.
+
+The server sends each table in its default order. `public/rankings.js` adds sorting and filtering. Items the API hasn't named yet are omitted.
 
 Saved builds keep stable game IDs and fallback names so you can see which entries disappear from the available catalogue after a patch. Estimated soul costs account for components purchased earlier in the build. Builds stay in browser storage. Share links embed a snapshot in the URL fragment and include any build notes.
