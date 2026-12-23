@@ -233,9 +233,9 @@ async function loadCatalog() {
   $('item-list').setAttribute('aria-busy', 'true');
   $('item-list').innerHTML = '<p class="catalog-empty">Loading the shop…</p>';
   $('data-status').dataset.state = 'loading';
-  $('data-status').textContent = 'Connecting to Deadlock API';
+  $('data-status').textContent = 'Loading game data';
   try {
-    const response = await fetch('/api/catalog?schema=5');
+    const response = await fetch('/catalog.json');
     if (!response.ok) throw new Error('Catalog unavailable');
     const data = await response.json();
     if (!data.heroes?.length || !data.items?.length) throw new Error('Catalog unavailable');
@@ -259,9 +259,9 @@ async function loadCatalog() {
       [...new Set(catalog.items.map((item) => item.tier))].sort((a, b) => a - b)
         .map((tier) => `<option value="${tier}">Tier ${tier}</option>`).join('');
     document.querySelectorAll('[data-ready]').forEach((element) => { element.disabled = false; });
-    $('data-status').dataset.state = data.status;
-    $('data-status').textContent = data.status === 'cached' ? 'Cached game data' : 'Live game data';
-    $('data-status').title = 'Last synced ' + new Date(data.updatedAt).toLocaleString();
+    $('data-status').dataset.state = 'fresh';
+    $('data-status').textContent = `Stats from game build ${data.gameBuild}`;
+    $('data-status').title = 'Stats last changed ' + new Date(data.updatedAt).toLocaleDateString();
     renderBuild();
   } catch {
     $('data-status').dataset.state = 'error';

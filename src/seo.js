@@ -164,10 +164,20 @@ export function heroPage({ hero, path }, standings = {}) {
   });
 }
 
-export function sitemap(routes, extra = []) {
+export function sitemap(routes, extra = [], updatedAt) {
   const paths = ['/', '/heroes', ...routes.map(({ path }) => path), ...extra];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths
-    .map((path) => `  <url><loc>${SITE}${path}</loc></url>`).join('\n')}\n</urlset>\n`;
+    .map((path) => `  <url><loc>${SITE}${path}</loc>${
+      updatedAt && path !== '/' ? `<lastmod>${updatedAt}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`;
+}
+
+export function missingPage() {
+  return layout({
+    title: 'Page not found', heading: 'Page not found',
+    description: 'Plan a Deadlock build or browse heroes and stat rankings.',
+    robots: 'noindex',
+    content: '<p class="reference-lead">There’s no page at this address. Try the <a href="/">build planner</a>, <a href="/heroes">heroes</a> or <a href="/stats">stat rankings</a>.</p>'
+  });
 }
 
 export function missingHero() {
