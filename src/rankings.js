@@ -1,5 +1,6 @@
 import { abilityNumbers, alwaysOn, calculateStats } from '../public/analysis.js';
 import { amount, escape, heroRoutes, image, layout } from './seo.js';
+import { SOULS, abilityScaling, heroItemGains, weaponShare } from './hero-items.js';
 import { itemValues } from './value.js';
 
 const round = (value) => Math.round(value * 100) / 100;
@@ -291,7 +292,7 @@ function answer(ranking) {
   return lines;
 }
 
-function table({ caption, nameLabel, columns, rows, ascending = false, ranked = true }) {
+function table({ caption, nameLabel, columns, rows, ascending = false, ranked = true, id = 'ranking' }) {
   const heading = (column, index) => {
     const sorted = ranked && index === 0 ? ` aria-sort="${ascending ? 'ascending' : 'descending'}"` : '';
     return `<th scope="col" data-type="${column.text ? 'text' : 'number'}"${sorted}>${escape(column.label)}</th>`;
@@ -302,7 +303,7 @@ function table({ caption, nameLabel, columns, rows, ascending = false, ranked = 
     return Number.isFinite(value) ? `<td data-value="${round(value)}">${escape(amount(value, column.unit))}</td>` : '<td>—</td>';
   };
   return `<div class="panel sheet-scroll" tabindex="0" role="region" aria-label="${escape(caption)}">
-    <table class="sheet" id="ranking"><caption class="sr-only">${escape(caption)}</caption>
+    <table class="sheet" id="${id}"><caption class="sr-only">${escape(caption)}</caption>
       <thead><tr>${ranked ? '<th scope="col" class="rank-cell">Rank</th>' : ''}<th scope="col" class="name-cell" data-type="text">${escape(nameLabel)}</th>${columns.map(heading).join('')}</tr></thead>
       <tbody>${rows.map((row) => `<tr>${ranked ? `<td class="rank-cell">${row.rank ?? '—'}</td>` : ''}
         <th scope="row" class="name-cell"><span>${image(row.picture, 'sheet-image', 'width="30" height="30" loading="lazy"')}${row.href
@@ -397,7 +398,7 @@ const recipe = (mix) => mix.map(({ item, souls }) => `${item.name} (${amount(Mat
 
 /** Items with always-on stats to compare, best value first. */
 function bestValueRows(catalog) {
-  return itemValues(catalog.items.filter((item) => item.name !== item.code)).filter(({ worth }) => worth > 0)
+  return itemValues(namedItems(catalog)).filter(({ worth }) => worth > 0)
     .map((entry) => ({ ...entry, name: entry.item.name, picture: entry.item.image }));
 }
 
@@ -539,7 +540,118 @@ function boonSheet(catalog) {
 
 const hasBoons = (catalog) => Boolean(shared(catalog, 'levels')?.some(({ boon }) => boon));
 
+export const HERO_ITEMS = '/stats/best-items-by-hero';
+export const bestItemsPath = ({ path }) => `${path}/best-items`;
+const namedItems = (catalog) => catalog.items.filter((item) => item.name !== item.code);
+const PASSIVE_SCALING = {
+  EClipSize: ['rounds in the magazine'], EFireRate: ['fire rate', '%'], EBulletDamage: ['bullet damage'],
+  EMaxMoveSpeed: ['move speed', ' m/s'], ESprintSpeed: ['sprint speed', ' m/s'], EHeavyMeleeDamage: ['heavy melee damage'],
+  EBaseHealthRegen: ['health regen', ' /s'], EBulletArmorDamageReduction: ['bullet resist', '%'], ETechArmorDamageReduction: ['spirit resist', '%']
+};
+
+/** How often the average hero's players buy each item. */
+function averageShares({ heroes }) {
+  const all = Object.values(heroes);
+  const totals = {};
+  for (const { items } of all) for (const [id, share] of Object.entries(items)) totals[id] = (totals[id] ?? 0) + share / all.length;
+  return totals;
+}
+
+function heroItemRows(catalog, hero) {
+  const bought = catalog.purchases.heroes[hero.id].items;
+  const average = averageShares(catalog.purchases);
+  const { gunShare, rows } = heroItemGains(hero, namedItems(catalog), bought);
+  return { gunShare, rows: rows.map((row) => {
+    const share = bought[row.item.id] ?? 0;
+    return { ...row, name: row.item.name, picture: row.item.image, share: share * 100, lift: share >= 0.01 ? share / average[row.item.id] : undefined };
+  }) };
+}
+
+const top = (rows, key, count = 3) => rows.filter((row) => row[key] > 0).sort((a, b) => b[key] - a[key] || a.name.localeCompare(b.name)).slice(0, count);
+const percent = (value) => amount(Math.round(value), '%');
+/** Items this hero's players buy far more than others do, ignoring rarely bought ones. */
+const signatures = (rows, count) => top(rows.filter(({ share, lift }) => share >= 20 && lift >= 1.5), 'lift', count);
+
+export function renderHeroItems(catalog, route) {
+  const { hero, path } = route;
+  const { gunShare, rows } = heroItemRows(catalog, hero);
+  const title = `Best Items for ${hero.name} in Deadlock`;
+  const popular = top(rows, 'share');
+  const special = signatures(rows, 3);
+  const gun = Math.round(gunShare * 100);
+  const lead = `${hero.name} players buy ${joined(popular)} most often.${
+    special.length ? ` Compared with other heroes, ${special.length > 1 ? 'their standout picks are' : 'their standout pick is'} ${joined(special)}.` : ''}`;
+  const columns = [
+    { label: 'Overall stat gain', unit: '%', value: ({ overall }) => overall }, { label: 'Players who buy it', unit: '%', value: ({ share }) => share },
+    { label: 'Compared with other heroes', unit: '×', value: ({ lift }) => lift }, { label: 'Cost', value: ({ item }) => item.cost },
+    { label: 'Gun damage', unit: '%', value: (row) => row.gun }, { label: 'Ability damage', unit: '%', value: ({ ability }) => ability },
+    { label: 'Toughness', unit: '%', value: ({ toughness }) => toughness }, { label: 'Overall with limited effects', unit: '%', value: ({ active }) => active },
+    { label: 'Type', text: ({ item }) => categoryName(item.category), category: true }
+  ];
+  const { ranked } = finish({ slug: '', rows, columns });
+  const tiers = [...new Set(rows.map(({ item }) => item.cost))].sort((a, b) => a - b);
+  const list = (entries, key) => escape(entries.map((row) => `${row.name} (${percent(row[key])})`).join(', ') || '—');
+  const scaling = abilityScaling(hero);
+  const passive = Object.entries(hero.scale ?? {}).filter(([key, value]) => PASSIVE_SCALING[key] && value)
+    .map(([key, value]) => `${Math.round(value * 1000) / 1000}${PASSIVE_SCALING[key][1] ?? ''} ${PASSIVE_SCALING[key][0]}`);
+  const steepest = scaling.filter(({ perSpirit }) => perSpirit > 0).sort((a, b) => b.perSpirit - a.perSpirit)[0];
+  const date = new Date(catalog.purchases.updatedAt);
+  return page({
+    title, heading: title, path: bestItemsPath(route), section: 'heroes',
+    crumbs: [['Build planner', '/'], ['Heroes', '/heroes'], [hero.name, path], ['Best items', bestItemsPath(route)]],
+    description: `${hero.name} players buy ${joined(popular)} most often. See what every item adds to ${hero.name}’s gun, abilities and toughness.`,
+    content: `<p class="reference-lead">${escape(lead)}</p>
+      <section class="reference-section" aria-labelledby="price-title"><h2 id="price-title">Best ${escape(hero.name)} Items at Each Price</h2>
+        <div class="panel sheet-scroll" tabindex="0" role="region" aria-labelledby="price-title"><table class="sheet price-picks">
+          <thead><tr><th scope="col" class="name-cell">Souls</th><th scope="col" data-type="text">Bought most by ${escape(hero.name)} players</th><th scope="col" data-type="text">Biggest overall stat gain</th></tr></thead>
+          <tbody>${tiers.map((cost) => { const tier = rows.filter(({ item }) => item.cost === cost);
+      return `<tr><th scope="row" class="name-cell">${amount(cost)}</th><td class="text-cell">${list(top(tier, 'share'), 'share')}</td><td class="text-cell">${list(top(tier, 'overall'), 'overall')}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="sheet-date">The two lists often differ. Players also value damage, healing, stuns and other special effects, which stat gain can’t measure.</p></section>
+      <section class="reference-section" aria-labelledby="scaling-title"><h2 id="scaling-title">How ${escape(hero.name)} Scales</h2>
+        <p>${escape(hero.name)} players put ${gun}% of their weapon and spirit item souls into weapon items and ${100 - gun}% into spirit items.${
+      steepest ? ` ${escape(steepest.ability.name)} gains the most damage from Spirit Power, at ${amount(round(steepest.perSpirit))} per point.` : ''}${
+      passive.length ? ` Each point of Spirit Power also adds ${escape(passive.join(' and '))}.` : ''}</p>
+        ${scaling.length ? table({ id: 'ability-scaling', caption: `${hero.name} ability scaling`, nameLabel: 'Ability', ranked: false,
+      rows: scaling.map((entry) => ({ ...entry, name: entry.ability.name, picture: entry.ability.image })), columns: [
+        { label: 'Main damage number', text: ({ main }) => main.label }, { label: 'Without Spirit Power', value: ({ base }) => base },
+        { label: 'Added per Spirit Power', value: ({ perSpirit }) => perSpirit }, { label: `At ${amount(SOULS)} souls`, value: ({ now }) => now }] }) : ''}</section>
+      <section class="reference-section" aria-labelledby="all-title"><h2 id="all-title">Every Item for ${escape(hero.name)}</h2>
+        ${controls('items', ['Biggest gain first', 'Smallest gain first'])}${table({ caption: title, nameLabel: 'Item', rows: ranked, columns })}</section>
+      <section class="reference-section sheet-notes" aria-labelledby="notes-title"><h2 id="notes-title">About these numbers</h2>
+        <p><b>Stat gain</b> adds one item to ${escape(hero.name)} at ${amount(SOULS)} souls earned, with abilities fully upgraded and no other items. Gun damage includes reloading. Ability damage averages the main damage number of each damaging ability and counts cooldown reduction. Toughness averages effective health against bullets and spirit damage.</p>
+        <p><b>Overall</b> multiplies the damage gain by the toughness gain. Gun and ability damage are weighted by how ${escape(hero.name)} players split their spending. It counts always-on stats only. “With limited effects” treats bonuses that need a trigger as always active.</p>
+        <p><b>Not included:</b> damage, healing and control from item effects, melee damage, ability range, move speed, lifesteal and <a href="${INVESTMENT_SHEET}">investment bonuses</a>. Being bought often does not prove an item is strong, but it does show what stat gain misses.</p>
+        <p>Purchases cover ${amount(catalog.purchases.heroes[hero.id].matches)} ${escape(hero.name)} games in the 30 days to <time datetime="${date.toISOString()}">${
+      new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(date)}</time>.</p>${checked(catalog.updatedAt)}</section>
+      <section class="reference-section" aria-labelledby="more-title"><h2 id="more-title">Keep Planning</h2><ul class="ranking-links">
+        <li><a href="/?hero=${hero.id}">Build ${escape(hero.name)}</a></li><li><a href="${path}">${escape(hero.name)} stats and abilities</a></li>
+        <li><a href="${HERO_ITEMS}">Best items for every hero</a></li><li><a href="${BEST_VALUE}">Best value items</a></li></ul></section>`
+  });
+}
+
+function heroItemsSheet(catalog) {
+  const rows = heroRoutes(catalog.heroes).filter(({ hero }) => catalog.purchases.heroes[hero.id]).map((route) => {
+    const { gunShare, rows: items } = heroItemRows(catalog, route.hero);
+    return { name: route.hero.name, picture: route.hero.portrait, href: bestItemsPath(route), gunShare: gunShare * 100, items };
+  });
+  const names = (entries) => entries.map(({ name }) => name).join(', ');
+  const columns = [{ label: 'Weapon share of spending', unit: '%', value: ({ gunShare }) => Math.round(gunShare) },
+    { label: 'Bought most', text: ({ items }) => names(top(items, 'share')) },
+    { label: 'Standout picks', text: ({ items }) => names(signatures(items, 3)) },
+    { label: 'Biggest stat gain, 3,200 souls or less', text: ({ items }) => names(top(items.filter(({ item }) => item.cost <= 3200), 'overall')) }];
+  const lead = `${claim(edge(rows, columns[0], true), 'the most weapon-focused hero', 'are', 'is').replace(' at ', ', with ')} of weapon and spirit item souls going into weapon items. ${
+    claim(edge(rows, columns[0], false), 'the least', 'are', 'is').replace(' at ', ', with ')}.`;
+  const title = 'Best Items for Every Deadlock Hero';
+  return referencePage(catalog, {
+    title, path: HERO_ITEMS, lead: `Choose a hero to see their best items by purchases and by stat gain. ${lead}`,
+    description: `See the best items for all ${rows.length} Deadlock heroes, based on what their players buy and how each hero’s gun, abilities and health scale.`,
+    body: `${controls('heroes')}${table({ caption: title, nameLabel: 'Hero', rows, ranked: false, columns })}`,
+    notes: `<p>Standout picks are items a hero’s players buy at least 1.5 times as often as the average hero’s players do. Each hero page explains how stat gain is worked out and what it leaves out.</p>${checked(catalog.updatedAt)}`
+  });
+}
+
 const ECONOMY = [
+  { path: HERO_ITEMS, name: 'Best Items by Hero', summary: 'What to buy on each hero', ready: (catalog) => Object.keys(catalog.purchases?.heroes ?? {}).length > 0, render: heroItemsSheet },
   { path: BEST_VALUE, name: 'Best Value Items', summary: 'All stats combined against cost', ready: (catalog) => bestValueRows(catalog).length > 2, render: bestValueSheet },
   { path: VALUE_SHEET, name: 'Item Value Spreadsheet', summary: 'Every stat per 1,000 souls', ready: () => true, render: valueSheet },
   { path: INVESTMENT_SHEET, name: 'Soul Investment Bonuses', summary: 'Weapon, vitality and spirit breakpoints', render: investmentSheet,

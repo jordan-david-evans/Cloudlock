@@ -131,7 +131,7 @@ function abilities(hero) {
   }).join('');
 }
 
-export function heroPage({ hero, path }, standings = {}) {
+export function heroPage({ hero, path }, standings = {}, itemsPath = '') {
   const { values } = calculateStats(hero);
   const list = [
     ['Max health', 'health'], ['Weapon DPS', 'weaponDps', ' /s'],
@@ -149,7 +149,8 @@ export function heroPage({ hero, path }, standings = {}) {
     crumbs: [['Build planner', '/'], ['Heroes', '/heroes'], [hero.name, path]],
     content: `<section class="panel reference-hero">
       <div>${lead}<p>Compare early, mid and late game purchases and see how they change ${escape(hero.name)}’s stats and soul budget.</p>
-      <a class="button primary" href="/?hero=${hero.id}">Build ${escape(hero.name)}</a></div>
+      <a class="button primary" href="/?hero=${hero.id}">Build ${escape(hero.name)}</a>${
+    itemsPath ? ` <a class="button outline" href="${itemsPath}">Best items for ${escape(hero.name)}</a>` : ''}</div>
       ${image(hero.artwork || hero.portrait, 'reference-art', 'width="220" height="220"')}
     </section>
     <section class="panel reference-section" aria-labelledby="base-title">
@@ -164,11 +165,11 @@ export function heroPage({ hero, path }, standings = {}) {
   });
 }
 
-export function sitemap(routes, extra = [], updatedAt) {
+export function sitemap(routes, extra = [], updatedAt, dates = {}) {
   const paths = ['/', '/heroes', ...routes.map(({ path }) => path), ...extra];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths
     .map((path) => `  <url><loc>${SITE}${path}</loc>${
-      updatedAt && path !== '/' ? `<lastmod>${updatedAt}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`;
+      updatedAt && path !== '/' ? `<lastmod>${dates[path] ?? updatedAt}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`;
 }
 
 export function missingPage() {

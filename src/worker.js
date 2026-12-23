@@ -4,7 +4,7 @@ const SITE_HOST = new URL(SITE).hostname;
 
 function publicPath(path) {
   if (path === '/index.html') return '/';
-  return path.replace(/^(\/(?:heroes|stats)(?:\/[^/]+)?)\/$/, '$1');
+  return path.replace(/^(\/(?:heroes|stats)(?:\/[^/]+)*)\/$/, '$1');
 }
 
 /** Every page is a static file. The Worker only keeps each one at a single address. */
