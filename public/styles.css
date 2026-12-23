@@ -364,6 +364,7 @@ dialog::backdrop { background: #090d09b5; }
 .sheet-image { width: 30px; height: 30px; object-fit: contain; flex: none; }
 .sheet-notes p, .reference-section .sheet-date { max-width: 72ch; color: var(--muted); margin-top: 7px; }
 .ranking-links { display: flex; flex-wrap: wrap; gap: 8px 20px; list-style: none; padding: 0; margin: 7px 0 14px; }
+.price-picks .text-cell { white-space: normal; min-width: 250px; }
 .value-tiers { display: grid; gap: 5px; list-style: none; padding: 0; margin: 9px 0 0; color: var(--muted); }
 .value-tiers b { color: var(--ink); }
 .ranking-links a { text-underline-offset: 3px; }

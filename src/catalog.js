@@ -24,6 +24,11 @@ function quantity(value) {
   return match ? Number(match[1]) : null;
 }
 
+// The API often names only the kind of scaling, which implies the stat it follows.
+const CLASS_SCALE = {
+  scale_function_tech_damage: 'ETechPower', scale_function_tech_duration: 'ETechDuration', scale_function_tech_range: 'ETechRange'
+};
+
 function formatStat([key, property]) {
   const value = String(property.value);
   const prefix = property.prefix === '{s:sign}'
@@ -41,7 +46,7 @@ function formatStat([key, property]) {
     conditional: (property.usage_flags ?? []).some((flag) =>
       flag === 'ConditionallyApplied' || flag === 'ConditionallyEnemyApplied'),
     modifier: property.provided_property_type?.replace(/^MODIFIER_VALUE_/, '') || '',
-    scale: property.scale_function?.specific_stat_scale_type || '',
+    scale: property.scale_function?.specific_stat_scale_type || CLASS_SCALE[property.scale_function?.class_name] || '',
     coefficient: property.scale_function?.stat_scale ?? null,
     scaleClass: property.scale_function?.class_name || ''
   };

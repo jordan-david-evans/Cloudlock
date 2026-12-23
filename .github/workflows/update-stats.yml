@@ -28,12 +28,12 @@ jobs:
         run: npm run update
 
       # Cloudflare builds and publishes every push to main.
-      - name: Test and save changed stats
+      - name: Test and save changed data
         run: |
           git diff --quiet -- data && exit 0
           npm test
           npm run build
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update stats to game build $(node -p 'require("./data/catalog.json").gameBuild')" -- data
+          git commit -m "Update data for game build $(node -p 'require("./data/catalog.json").gameBuild')" -- data
           git push
