@@ -23,9 +23,21 @@ npx wrangler login
 npm run deploy
 ```
 
-The Worker serves the static site and exposes `GET /api/catalog`. It loads the latest hero, ability and item definitions from the public [Deadlock API](https://api.deadlock-api.com/docs). Requests refresh the catalogue after one hour. A Cloudflare location with a cached copy can keep serving it while the Worker retries an upstream failure. The cache retains entries for up to seven days. No Deadlock API key is required.
+Every page is a static file. `npm run build` renders them into `dist/` from `data/catalog.json`, and `npm run deploy` runs that build first. The Worker only handles redirects to the main address. Pull the latest `main` before a manual deploy, or you can publish older stats.
 
-The same catalogue renders the public hero directory, hero reference pages, stat rankings and XML sitemap at [deadlock-build.com](https://deadlock-build.com/).
+### Game updates
+
+Cloudflare builds and publishes every push to `main`. `.github/workflows/update-stats.yml` checks the public [Deadlock API](https://api.deadlock-api.com/docs) once a day. No API key is required.
+
+1. It asks for the current game build number and stops if the site already uses that build.
+2. For a new build it downloads the hero and item data and compares it with `data/catalog.json`.
+3. If a stat changed, it runs the tests and commits the new data, which publishes the site. Each commit shows what the patch changed.
+
+To check straight after a patch, open the workflow in the repository's Actions tab and choose **Run workflow**. GitHub pauses scheduled workflows after 60 days without repository activity; turn it back on from the same page.
+
+To update by hand, run `npm run update`. After changing `src/catalog.js`, run `npm run update -- --force` to rebuild the data from the same game build. An update that would remove more than a fifth of heroes or items is refused.
+
+The same data renders the hero directory, hero pages, stat rankings and XML sitemap at [deadlock-build.com](https://deadlock-build.com/).
 
 ### Stat rankings
 
@@ -33,6 +45,6 @@ The same catalogue renders the public hero directory, hero reference pages, stat
 
 Each item stat also gets a `-per-soul` page when at least five items give it permanently. The `ECONOMY` list holds the soul economy tables: item value, investment bonuses, souls per level and hero gains per boon.
 
-The server sends each table in its default order. `public/rankings.js` adds sorting and filtering. Items the API hasn't named yet are omitted.
+The build writes each table in its default order. `public/rankings.js` adds sorting and filtering. Items the API hasn't named yet are omitted.
 
 Saved builds keep stable game IDs and fallback names so you can see which entries disappear from the available catalogue after a patch. Estimated soul costs account for components purchased earlier in the build. Builds stay in browser storage. Share links embed a snapshot in the URL fragment and include any build notes.

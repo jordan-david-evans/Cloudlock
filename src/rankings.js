@@ -319,7 +319,7 @@ function controls(noun, order) {
 
 function checked(updatedAt) {
   const date = new Date(updatedAt);
-  return Number.isNaN(date.getTime()) ? '' : `<p class="sheet-date">Game data checked <time datetime="${date.toISOString()}">${
+  return Number.isNaN(date.getTime()) ? '' : `<p class="sheet-date">Game data last changed <time datetime="${date.toISOString()}">${
     new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(date)}</time></p>`;
 }
 
