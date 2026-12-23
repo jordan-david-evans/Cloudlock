@@ -43,7 +43,9 @@ The same data renders the hero directory, hero pages, stat rankings and XML site
 
 `/stats` links to a ranking page for each hero, weapon, item and ability stat, plus a hero stats spreadsheet. The pages are defined by the lists at the top of `src/rankings.js`. Add an entry there to publish a page; its directory card, related links and sitemap entry follow from it. Rankings with fewer than three rows, or where every row ties, are left out.
 
-Each item stat also gets a `-per-soul` page when at least five items give it permanently. The `ECONOMY` list holds the soul economy tables: item value, investment bonuses, souls per level and hero gains per boon.
+Each item stat also gets a `-per-soul` page when at least five items give it permanently. The `ECONOMY` list holds the soul economy tables: best value items, item value, investment bonuses, souls per level and hero gains per boon.
+
+`/stats/best-value-items` scores each item on all its always-on stats. `src/value.js` finds the cheapest mix of other items that gives at least the same stats, using a small linear program, and divides that by the item's cost. No stat weights are chosen by hand.
 
 The build writes each table in its default order. `public/rankings.js` adds sorting and filtering. Items the API hasn't named yet are omitted.
 

@@ -1,5 +1,6 @@
 import { abilityNumbers, alwaysOn, calculateStats } from '../public/analysis.js';
 import { amount, escape, heroRoutes, image, layout } from './seo.js';
+import { itemValues } from './value.js';
 
 const round = (value) => Math.round(value * 100) / 100;
 
@@ -107,6 +108,7 @@ const GROUPS = [
   ['items', 'Items', ITEM_PAGES], ['value', 'Items per Soul', VALUE_PAGES], ['abilities', 'Abilities', ABILITY_PAGES]
 ];
 const HERO_SHEET = '/stats/hero-stats-spreadsheet';
+const BEST_VALUE = '/stats/best-value-items';
 const VALUE_SHEET = '/stats/item-value-spreadsheet';
 const INVESTMENT_SHEET = '/stats/soul-investment-bonuses';
 const LEVEL_SHEET = '/stats/souls-per-level';
@@ -349,7 +351,7 @@ export function rankingPage(ranking, groups, updatedAt) {
       <section class="reference-section sheet-notes" aria-labelledby="notes-title"><h2 id="notes-title">About these numbers</h2>
         ${note ? `<p>${escape(note)}</p>` : ''}
         ${partner ? `<p>${value ? 'To compare the biggest bonuses whatever they cost, including triggered effects, see' : 'To compare value for money, see'} <a href="${partner.path}">${escape(partner.title)}</a>.</p>` : ''}
-        ${value ? `<p>Buying any item also counts towards that category’s <a href="${INVESTMENT_SHEET}">soul investment bonus</a>, which is not included here.</p>` : ''}
+        ${value ? `<p>Buying any item also counts towards that category’s <a href="${INVESTMENT_SHEET}">soul investment bonus</a>, which is not included here. To judge all of an item’s stats together, see <a href="${BEST_VALUE}">best value items</a>.</p>` : ''}
         ${ranking.hasMax ? '<p>Max level includes every boon but no items.</p>' : ''}
         <p>Tied ${noun} share a rank. The table updates when the game data does.</p>${checked(updatedAt)}</section>
       <section class="reference-section" aria-labelledby="more-title"><h2 id="more-title">More Rankings</h2>
@@ -388,6 +390,49 @@ function referencePage(catalog, { title, path, description, lead, body, notes = 
       <section class="reference-section" aria-labelledby="more-title"><h2 id="more-title">More Soul Economy Pages</h2>
         <ul class="ranking-links">${economyPages(catalog).filter((entry) => entry.path !== path).map((entry) =>
     `<li><a href="${entry.path}">${entry.name}</a></li>`).join('')}<li><a href="/stats">All Deadlock stat rankings</a></li></ul></section>`
+  });
+}
+
+const recipe = (mix) => mix.map(({ item, souls }) => `${item.name} (${amount(Math.round(souls))})`).join(' + ');
+
+/** Items with always-on stats to compare, best value first. */
+function bestValueRows(catalog) {
+  return itemValues(catalog.items.filter((item) => item.name !== item.code)).filter(({ worth }) => worth > 0)
+    .map((entry) => ({ ...entry, name: entry.item.name, picture: entry.item.image }));
+}
+
+function bestValueSheet(catalog) {
+  const columns = [
+    { label: 'Stat value', unit: '%', value: ({ worth, item }) => Math.round(worth / item.cost * 100) },
+    { label: 'Same stats elsewhere', value: ({ worth }) => Math.round(worth) },
+    { label: 'Cost', value: ({ item }) => item.cost },
+    { label: 'Left to justify', value: ({ worth, item }) => Math.max(0, Math.round(item.cost - worth)) },
+    { label: 'Value with limited effects', unit: '%', value: ({ boosted, item }) => Math.round(boosted / item.cost * 100) },
+    { label: 'Not counted', text: ({ item, penalty, uncounted }) =>
+      [item.effects?.length && 'Effect', penalty && 'Penalty', uncounted && 'Rare stat'].filter(Boolean).join(', ') },
+    { label: 'Type', text: ({ item }) => categoryName(item.category), category: true },
+    { label: 'Cheapest way to match it, in souls', text: ({ mix }) => recipe(mix) }
+  ];
+  const { ranked } = finish({ slug: 'best-value-items', rows: bestValueRows(catalog), columns });
+  const [top] = ranked;
+  const over = ranked.filter((row) => row.worth > row.item.cost).length;
+  const tiers = [...new Set(ranked.map(({ item }) => item.cost))].sort((a, b) => a - b);
+  const describe = (row) => `${row.name} (${amount(columns[0].value(row), '%')})`;
+  const lead = `${top.name} has the best stat value in Deadlock at ${amount(columns[0].value(top), '%')}. It costs ${amount(top.item.cost)} souls, and matching its always-on stats with other items would cost ${amount(Math.round(top.worth))}.`;
+  const title = 'Best Value Items in Deadlock';
+  return referencePage(catalog, {
+    title, path: BEST_VALUE, lead: `${lead} ${over} of ${ranked.length} items cost less than their stats would elsewhere.`,
+    description: `${lead} See every item ranked by all its stats.`,
+    body: `${controls('items', ['Best value first', 'Worst value first'])}${table({ caption: title, nameLabel: 'Item', rows: ranked, columns })}
+      <section class="reference-section" aria-labelledby="price-title"><h2 id="price-title">Best Stat Value at Each Price</h2>
+        <ul class="value-tiers">${tiers.map((cost) => `<li><b>${amount(cost)} souls:</b> ${
+    escape(ranked.filter(({ item }) => item.cost === cost).slice(0, 3).map(describe).join(', '))}</li>`).join('')}</ul></section>`,
+    notes: `<p><b>Stat value</b> asks one question: what is the cheapest way to get at least the same always-on stats from other items? At 100% the item is priced the same as its best alternative. Above 100% it is a bargain. This counts every stat together without anyone choosing how much each stat should matter.</p>
+      <p><b>A low score is not a bad item.</b> Damage, healing, stuns and other special effects are not counted, and they are what most expensive items are for. “Left to justify” is how many souls that effect has to be worth to you.</p>
+      <p><b>Value with limited effects</b> adds stat bonuses that need a trigger or have a condition, as if they were always active. Real value sits between the two scores.</p>
+      <p>Matches can use part of an item or several copies, which you can’t do in a match, so read them as exchange rates. Few items sell cooldown reduction, ability duration and similar stats, so those can score very high. Stats sold by fewer than three items are marked “Rare stat” and left out, and penalties are marked but not deducted. ${''
+    }Items with no always-on stats to compare are not listed. Item slots, components and <a href="${INVESTMENT_SHEET}">investment bonuses</a> are not included.</p>
+      <p>To compare one stat at a time, use the <a href="${VALUE_SHEET}">item value spreadsheet</a>.</p>${checked(catalog.updatedAt)}`
   });
 }
 
@@ -495,6 +540,7 @@ function boonSheet(catalog) {
 const hasBoons = (catalog) => Boolean(shared(catalog, 'levels')?.some(({ boon }) => boon));
 
 const ECONOMY = [
+  { path: BEST_VALUE, name: 'Best Value Items', summary: 'All stats combined against cost', ready: (catalog) => bestValueRows(catalog).length > 2, render: bestValueSheet },
   { path: VALUE_SHEET, name: 'Item Value Spreadsheet', summary: 'Every stat per 1,000 souls', ready: () => true, render: valueSheet },
   { path: INVESTMENT_SHEET, name: 'Soul Investment Bonuses', summary: 'Weapon, vitality and spirit breakpoints', render: investmentSheet,
     ready: (catalog) => { const tracks = shared(catalog, 'investments'); return INVESTMENT_STATS.every(([key]) => tracks?.[key]?.length); } },
