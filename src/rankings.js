@@ -82,6 +82,14 @@ const ITEM_PAGES = [
   title: `Deadlock Items With the Most ${label}`
 }));
 
+// Value pages rank the permanent part of each item bonus by its price. Stats
+// with fewer than five always-on items are left to the ranking above.
+const VALUE_MINIMUM = 5;
+const VALUE_PAGES = ITEM_PAGES.filter((page) => !page.onTarget).map((page) => ({
+  ...page, slug: `${page.slug}-per-soul`, value: true, minimum: VALUE_MINIMUM, title: `${page.title} per Soul`,
+  order: ['Best value first', 'Worst value first']
+}));
+
 const ABILITY_PAGES = [
   { slug: 'shortest-ultimate-cooldowns', property: 'AbilityCooldown', ultimate: true, label: 'Cooldown', title: 'Deadlock Ultimate Cooldowns, Shortest to Longest',
     most: 'the shortest ultimate cooldown', least: 'the longest', ascending: true, order: ['Shortest first', 'Longest first'],
@@ -96,9 +104,13 @@ const ABILITY_PAGES = [
 
 const GROUPS = [
   ['heroes', 'Heroes', HERO_PAGES], ['guns', 'Weapons', GUN_PAGES],
-  ['items', 'Items', ITEM_PAGES], ['abilities', 'Abilities', ABILITY_PAGES]
+  ['items', 'Items', ITEM_PAGES], ['value', 'Items per Soul', VALUE_PAGES], ['abilities', 'Abilities', ABILITY_PAGES]
 ];
 const HERO_SHEET = '/stats/hero-stats-spreadsheet';
+const VALUE_SHEET = '/stats/item-value-spreadsheet';
+const INVESTMENT_SHEET = '/stats/soul-investment-bonuses';
+const LEVEL_SHEET = '/stats/souls-per-level';
+const BOON_SHEET = '/stats/hero-stats-per-boon';
 // These reduce the owner's own healing, which the API doesn't distinguish from an effect on the target.
 const SELF_PENALTY = new Set(['upgrade_cheat_death']);
 const DEFAULT_ORDER = ['Most to least', 'Least to most'];
@@ -127,6 +139,7 @@ function heroRanking(page, group, rows) {
     scope: page.maxOnly ? 'At max level, ' : hasMax ? 'At level 1, ' : '' };
 }
 
+const categoryName = (category) => category[0].toUpperCase() + category.slice(1);
 const WHEN = { active: 'When activated', passive: 'Passive effect', innate: 'Limited effect' };
 const GROWS = { ELevelUpBoons: 'grows with boons', ETechPower: 'grows with Spirit Power' };
 
@@ -157,10 +170,22 @@ function itemRanking(page, catalog) {
       { label: 'Always on per 1,000 souls', unit, value: (row) => row.perSouls });
   }
   columns.push({ label: 'Cost', value: (row) => row.item.cost },
-    { label: 'Type', text: (row) => row.item.category[0].toUpperCase() + row.item.category.slice(1), category: true });
+    { label: 'Type', text: (row) => categoryName(row.item.category), category: true });
   return { ...page, nameLabel: 'Item', noun: 'items', columns, rows,
     note: page.onTarget ? 'Values are the effect on the target. Items are ranked by their largest single effect.'
       : 'Items are ranked by their largest single bonus, which may need a trigger. Use the “Always on” column for bonuses you keep all the time. Investment bonuses from spending souls in a category are not included.' };
+}
+
+function valueRanking(page, catalog) {
+  const { rows } = itemRanking(page, catalog);
+  const { unit } = page;
+  return { ...page, nameLabel: 'Item', noun: 'items', rows: rows.filter((row) => row.permanent), columns: [
+    { label: 'Per 1,000 souls', unit, value: (row) => row.perSouls },
+    { label: `${page.label} from item`, unit, value: (row) => row.permanent },
+    { label: `Souls per ${unit === '%' ? '1%' : unit ? `1${unit}` : `point of ${page.label === 'Spirit Power' ? page.label : page.label.toLowerCase()}`}`, value: (row) => row.item.cost / row.permanent },
+    { label: 'Cost', value: (row) => row.item.cost },
+    { label: 'Type', text: (row) => categoryName(row.item.category), category: true }
+  ], note: 'Only always-on bonuses count, so triggered and conditional effects are left out. An item’s other stats are not counted here, so a low rank does not make it a bad buy. Costs are full shop prices, before credit for components you already own.' };
 }
 
 function abilityRanking(page, rows) {
@@ -202,11 +227,12 @@ export function buildRankings(catalog) {
   return GROUPS.map(([key, label, pages]) => ({
     key, label, rankings: pages.map((page) => finish(
       key === 'items' ? itemRanking(page, catalog)
+        : key === 'value' ? valueRanking(page, catalog)
         : key === 'abilities' ? abilityRanking(page, heroes)
           // Ranks are stored on rows, so every hero ranking needs its own copies.
           : heroRanking(page, key, heroes.map((row) => ({ ...row })))))
       // A list that is too short, or where everyone ties, answers no question.
-      .filter(({ ranked, columns }) => ranked.length > 2 && new Set(ranked.map((row) => round(columns[0].value(row)))).size > 1)
+      .filter(({ ranked, columns, minimum = 3 }) => ranked.length >= minimum && new Set(ranked.map((row) => round(columns[0].value(row)))).size > 1)
   })).filter((group) => group.rankings.length);
 }
 
@@ -235,6 +261,15 @@ function answer(ranking) {
   const [main] = columns;
   const top = edge(ranked, main, !ascending);
   const lines = [];
+  if (ranking.value) {
+    const total = columns[1];
+    const biggest = edge(ranked, total, true);
+    lines.push(`${claim(top, `${most} per soul`, 'give', 'gives')} per 1,000 souls.`);
+    if (top.rows.length === 1) lines.push(`It adds ${amount(total.value(top.rows[0]), total.unit)} for ${amount(top.rows[0].item.cost)} souls.`);
+    lines.push(biggest.rows[0] === top.rows[0] && biggest.rows.length === 1 ? 'It is also the biggest always-on bonus from a single item.'
+      : `${claim(biggest, 'the biggest always-on bonus from a single item', 'give', 'gives')}.`);
+    return lines;
+  }
   if (ranking.modifiers) {
     lines.push(`${claim(top, most, 'give', 'gives')}.`);
     const always = columns.find((column) => column.label === 'Always on');
@@ -299,10 +334,12 @@ function links(groups, current) {
 const page = (options) => layout({ section: 'stats', script: '/rankings.js', ...options });
 
 export function rankingPage(ranking, groups, updatedAt) {
-  const { title, path, noun, note, ranked, modifiers } = ranking;
+  const { title, path, noun, note, ranked, modifiers, value } = ranking;
   const lines = answer(ranking);
-  const summary = lines.slice(0, modifiers ? 1 : 2).join(' ');
+  const summary = lines.slice(0, modifiers && !value ? 1 : 2).join(' ');
   const group = groups.find(({ rankings }) => rankings.includes(ranking));
+  const partnerPath = value ? path.replace(/-per-soul$/, '') : `${path}-per-soul`;
+  const partner = groups.flatMap(({ rankings }) => rankings).find((entry) => entry.path === partnerPath);
   return page({
     title, heading: title, path, crumbs: [['Build planner', '/'], ['Stats', '/stats'], [title, path]],
     description: `${summary} Compare all ${ranked.length} Deadlock ${noun} in a sortable table.`,
@@ -311,6 +348,8 @@ export function rankingPage(ranking, groups, updatedAt) {
       ${table({ ...ranking, caption: title })}
       <section class="reference-section sheet-notes" aria-labelledby="notes-title"><h2 id="notes-title">About these numbers</h2>
         ${note ? `<p>${escape(note)}</p>` : ''}
+        ${partner ? `<p>${value ? 'To compare the biggest bonuses whatever they cost, including triggered effects, see' : 'To compare value for money, see'} <a href="${partner.path}">${escape(partner.title)}</a>.</p>` : ''}
+        ${value ? `<p>Buying any item also counts towards that category’s <a href="${INVESTMENT_SHEET}">soul investment bonus</a>, which is not included here.</p>` : ''}
         ${ranking.hasMax ? '<p>Max level includes every boon but no items.</p>' : ''}
         <p>Tied ${noun} share a rank. The table updates when the game data does.</p>${checked(updatedAt)}</section>
       <section class="reference-section" aria-labelledby="more-title"><h2 id="more-title">More Rankings</h2>
@@ -341,13 +380,140 @@ export function heroSheet(catalog, groups) {
   });
 }
 
-export function rankingDirectory(groups) {
+function referencePage(catalog, { title, path, description, lead, body, notes = '', ...options }) {
+  return page({
+    title, heading: title, path, description, crumbs: [['Build planner', '/'], ['Stats', '/stats'], [title, path]], ...options,
+    content: `<p class="reference-lead">${escape(lead)}</p>${body}
+      <section class="reference-section sheet-notes" aria-labelledby="notes-title"><h2 id="notes-title">About these numbers</h2>${notes}</section>
+      <section class="reference-section" aria-labelledby="more-title"><h2 id="more-title">More Soul Economy Pages</h2>
+        <ul class="ranking-links">${economyPages(catalog).filter((entry) => entry.path !== path).map((entry) =>
+    `<li><a href="${entry.path}">${entry.name}</a></li>`).join('')}<li><a href="/stats">All Deadlock stat rankings</a></li></ul></section>`
+  });
+}
+
+function valueSheet(catalog, groups) {
+  const value = groups.find(({ key }) => key === 'value')?.rankings ?? [];
+  const rates = new Map();
+  for (const { slug, ranked } of value) {
+    for (const row of ranked) rates.set(row.item, { ...rates.get(row.item), [slug]: row.perSouls });
+  }
+  const rows = [...rates].map(([item, perSouls]) => ({ name: item.name, picture: item.image, item, perSouls }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const title = 'Deadlock Item Value Spreadsheet';
+  return referencePage(catalog, {
+    title, path: VALUE_SHEET,
+    description: `Compare what ${rows.length} Deadlock items give per 1,000 souls: health, weapon damage, Spirit Power, resists, lifesteal and more in one sortable table.`,
+    lead: `What each item’s always-on stats give per 1,000 souls. Choose a column heading to find the best value for that stat, or filter by item or category.`,
+    body: `${controls('items')}${table({ caption: title, nameLabel: 'Item', rows, ranked: false, columns: [
+      { label: 'Cost', value: (row) => row.item.cost }, { label: 'Type', text: (row) => categoryName(row.item.category), category: true },
+      ...value.map(({ slug, label, unit }) => ({ label, unit, value: (row) => row.perSouls[slug] }))] })}`,
+    notes: `<p>Every stat column is an amount per 1,000 souls at full shop price. Triggered and conditional effects are left out, so items built around an active or a proc look weaker than they play.</p>${checked(catalog.updatedAt)}`
+  });
+}
+
+/** Economy tables describe every hero at once, so they need data all heroes share. */
+function shared(catalog, key) {
+  const [first, ...rest] = catalog.heroes.map((hero) => JSON.stringify(hero[key] ?? null));
+  return first && rest.every((entry) => entry === first) ? catalog.heroes[0][key] : undefined;
+}
+
+const INVESTMENT_STATS = [['weapon', 'Weapon damage', '%'], ['vitality', 'Base health', '%'], ['spirit', 'Spirit Power', '']];
+
+function investmentSheet(catalog) {
+  const tracks = shared(catalog, 'investments');
+  const steps = Object.fromEntries(INVESTMENT_STATS.map(([key]) => [key, tracks[key].map((step, index) => {
+    const before = tracks[key][index - 1] ?? { souls: 0, bonus: 0 };
+    const gain = step.bonus - before.bonus;
+    const cost = step.souls - before.souls;
+    return { ...step, gain, cost, rate: gain / cost * 1000 };
+  })]));
+  const rows = [...new Set(INVESTMENT_STATS.flatMap(([key]) => tracks[key].map(({ souls }) => souls)))].sort((a, b) => a - b)
+    .map((souls) => ({ name: amount(souls), ...Object.fromEntries(INVESTMENT_STATS.map(([key]) => [key, steps[key].find((step) => step.souls === souls)])) }));
+  const best = INVESTMENT_STATS.map(([key, label, unit]) => {
+    // On equal rates the later, larger step is the more useful one to know.
+    const step = steps[key].reduce((a, b) => round(b.rate) >= round(a.rate) ? b : a);
+    return { souls: step.souls, text: `${amount(step.gain, unit)} ${label === 'Spirit Power' ? label : label.toLowerCase()}` };
+  });
+  const same = best.every(({ souls }) => souls === best[0].souls);
+  const lead = same ? `In every category, no step is better value than the one to ${amount(best[0].souls)} souls. It adds ${best[0].text}, ${best[1].text} or ${best[2].text}.`
+    : `The best value steps are ${best.map(({ souls, text }) => `${amount(souls)} souls for ${text}`).join(', ')}.`;
+  const title = 'Deadlock Soul Investment Bonuses';
+  return referencePage(catalog, {
+    title, path: INVESTMENT_SHEET, script: '', lead: `The items you own in a category earn a bonus based on what they cost in total. ${lead}`,
+    description: `${lead} See every Deadlock weapon, vitality and spirit investment breakpoint.`,
+    body: table({ caption: title, nameLabel: 'Souls invested', rows, ranked: false, columns: [
+      ...INVESTMENT_STATS.map(([key, label, unit]) => ({ label, unit, value: (row) => row[key]?.bonus })),
+      ...INVESTMENT_STATS.map(([key, label, unit]) => ({ label: `${label} per 1,000 souls`, unit, value: (row) => row[key]?.rate }))] }),
+    notes: `<p>The first three columns are the total bonus at that investment. The last three show what the step from the previous breakpoint is worth per 1,000 extra souls. These bonuses are the same for every hero and come on top of each item’s own stats.</p>
+      <p>Use the <a href="/">build planner</a> to see which breakpoints your build reaches.</p>${checked(catalog.updatedAt)}`
+  });
+}
+
+function levelSheet(catalog) {
+  const levels = shared(catalog, 'levels');
+  let boons = 0;
+  const rows = levels.map(({ level, souls, boon }, index) => ({
+    name: String(level), souls, step: index ? souls - levels[index - 1].souls : 0, boons: boons += boon ? 1 : 0
+  }));
+  const last = rows.at(-1);
+  const half = rows.find(({ souls }) => souls >= last.souls / 2);
+  const lead = `Reaching level ${last.name}, the maximum, takes ${amount(last.souls)} souls. Half of those souls get you to about level ${half.name}.`;
+  const title = 'Deadlock Souls Needed for Each Level';
+  return referencePage(catalog, {
+    title, path: LEVEL_SHEET, script: '', lead, description: `${lead} See the Deadlock soul cost of every level and boon.`,
+    body: table({ caption: title, nameLabel: 'Level', rows, ranked: false, columns: [
+      { label: 'Total souls', value: (row) => row.souls }, { label: 'Souls from previous level', value: (row) => row.step },
+      { label: 'Boons', value: (row) => row.boons }] }),
+    notes: `<p>Levels depend on total souls earned, not on what you have left after buying items. Every hero uses the same soul costs, but each gains different stats. Compare them in <a href="${BOON_SHEET}">hero stats per boon</a>.</p>${checked(catalog.updatedAt)}`
+  });
+}
+
+function boonSheet(catalog) {
+  const levels = shared(catalog, 'levels');
+  const thousands = levels.at(-1).souls / 1000;
+  const boon = (label, key, unit) => ({ label, unit, value: (row) => row.hero.boons?.[key] ?? 0 });
+  const columns = [boon('Health per boon', 'BASE_HEALTH_FROM_LEVEL'),
+    { label: 'Health per 1,000 souls', value: (row) => (row.max.health - row.start.health) / thousands },
+    boon('Bullet damage per boon', 'BASE_BULLET_DAMAGE_FROM_LEVEL'),
+    { label: 'DPS per 1,000 souls', value: (row) => (row.max.weaponDps - row.start.weaponDps) / thousands },
+    boon('Spirit Power per boon', 'TECH_POWER'),
+    { label: 'Spirit Power per 1,000 souls', value: (row) => row.max.spirit / thousands },
+    boon('Melee damage per boon', 'BASE_MELEE_DAMAGE_FROM_LEVEL')];
+  const rows = heroRows(catalog);
+  const lead = `${claim(edge(rows, columns[1], true), 'the most health per soul earned', 'gain', 'gains')} per 1,000 souls. ${
+    claim(edge(rows, columns[3], true), 'the most weapon DPS', 'gain', 'gains')}, and ${
+    claim(edge(rows, columns[5], true), 'the most Spirit Power', 'gain', 'gains')}.`;
+  const title = 'Deadlock Hero Stats per Boon and per Soul';
+  return referencePage(catalog, {
+    title, path: BOON_SHEET, lead, description: `${lead} Compare all ${rows.length} Deadlock heroes.`,
+    body: `${controls('heroes')}${table({ caption: title, nameLabel: 'Hero', rows, ranked: false, columns })}`,
+    notes: `<p>Heroes gain a boon as they earn souls, whatever they buy. The per 1,000 souls columns average the gain from level 1 to max level, without items or investment bonuses. ${DPS_NOTE}</p>
+      <p>See <a href="${LEVEL_SHEET}">the souls needed for each level</a>.</p>${checked(catalog.updatedAt)}`
+  });
+}
+
+const hasBoons = (catalog) => Boolean(shared(catalog, 'levels')?.some(({ boon }) => boon));
+
+const ECONOMY = [
+  { path: VALUE_SHEET, name: 'Item Value Spreadsheet', summary: 'Every stat per 1,000 souls', ready: () => true, render: valueSheet },
+  { path: INVESTMENT_SHEET, name: 'Soul Investment Bonuses', summary: 'Weapon, vitality and spirit breakpoints', render: investmentSheet,
+    ready: (catalog) => { const tracks = shared(catalog, 'investments'); return INVESTMENT_STATS.every(([key]) => tracks?.[key]?.length); } },
+  { path: LEVEL_SHEET, name: 'Souls Needed for Each Level', summary: 'Soul cost of every level and boon', ready: hasBoons, render: levelSheet },
+  { path: BOON_SHEET, name: 'Hero Stats per Boon and per Soul', summary: 'What each hero gains from souls', ready: hasBoons, render: boonSheet }
+];
+
+const economyPages = (catalog) => ECONOMY.filter(({ ready }) => ready(catalog));
+
+export function rankingDirectory(groups, catalog) {
   const title = 'Deadlock Stat Rankings: Heroes, Weapons & Items';
   return page({
     title, heading: 'Deadlock Stat Rankings', path: '/stats', script: '', crumbs: [['Build planner', '/'], ['Stats', '/stats']],
-    description: 'Find the Deadlock heroes with the most health, the highest DPS weapons, the best items for each stat and the shortest ultimate cooldowns.',
+    description: 'Find the Deadlock heroes with the most health, the highest DPS weapons, the best items for each stat, the best value per soul and the shortest ultimate cooldowns.',
     content: `<p class="reference-lead">See which hero, weapon, item or ability leads each stat. Every ranking can be sorted from most to least or least to most.</p>
       <p class="sheet-link"><a class="button primary" href="${HERO_SHEET}">Open the hero stats spreadsheet</a></p>
+      <section class="reference-section" aria-labelledby="economy-title"><h2 id="economy-title">Soul Economy</h2>
+        <ul class="hero-directory ranking-directory">${economyPages(catalog).map(({ path, name, summary }) =>
+    `<li><a class="panel directory-card" href="${path}"><span><strong>${name}</strong><small>${summary}</small></span></a></li>`).join('')}</ul></section>
       ${groups.map(({ key, label, rankings }) => `<section class="reference-section" aria-labelledby="${key}-title"><h2 id="${key}-title">${label}</h2>
         <ul class="hero-directory ranking-directory">${rankings.map((ranking) => {
     const top = edge(ranking.ranked, ranking.columns[0], !ranking.ascending);
@@ -366,14 +532,16 @@ export function heroStandings(groups, heroId) {
     })));
 }
 
-export function rankingPaths(groups) {
-  return ['/stats', HERO_SHEET, ...groups.flatMap(({ rankings }) => rankings.map(({ path }) => path))];
+export function rankingPaths(groups, catalog) {
+  return ['/stats', HERO_SHEET, ...economyPages(catalog).map(({ path }) => path), ...groups.flatMap(({ rankings }) => rankings.map(({ path }) => path))];
 }
 
 export function renderStats(catalog, pathname) {
   const groups = buildRankings(catalog);
-  if (pathname === '/stats') return rankingDirectory(groups);
+  if (pathname === '/stats') return rankingDirectory(groups, catalog);
   if (pathname === HERO_SHEET) return heroSheet(catalog, groups);
+  const economy = economyPages(catalog).find(({ path }) => path === pathname);
+  if (economy) return economy.render(catalog, groups);
   const ranking = groups.flatMap(({ rankings }) => rankings).find(({ path }) => path === pathname);
   return ranking && rankingPage(ranking, groups, catalog.updatedAt);
 }

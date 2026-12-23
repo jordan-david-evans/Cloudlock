@@ -53,8 +53,30 @@ test('effects on the target rank by size whichever sign the API uses, without se
     [['items-with-most-slow', [48, 24, 16]], ['items-with-most-healing-reduction', [55, 40, 35]]]);
 });
 
+test('value pages rank always-on bonuses by price and need enough items', () => {
+  const items = [[1, 210, 800], [2, 375, 3200], [3, 90, 1600], [4, 100, 6400], [5, 125, 3200]]
+    .map(([id, amount, cost]) => item(id, `Item ${id}`, cost, bonus(amount)));
+  const triggered = item(6, 'Proc', 800, bonus(900, { section: 'active', conditional: true }));
+  const data = { ...catalog, items: [...items, triggered] };
+  const html = renderStats(data, '/stats/items-with-most-health-per-soul');
+  assert.match(html, /Item 1 gives the most health per soul at 262\.5 per 1,000 souls\. It adds 210 for 800 souls\. Item 2 gives the biggest/);
+  assert.doesNotMatch(html, /Proc/);
+  assert.equal(renderStats({ ...catalog, items: items.slice(1) }, '/stats/items-with-most-health-per-soul'), undefined);
+});
+
+test('economy tables work out breakpoint gains and need data every hero shares', () => {
+  const investments = Object.fromEntries(['weapon', 'vitality', 'spirit'].map((key) => [key,
+    [{ souls: 800, bonus: 8 }, { souls: 1600, bonus: 10 }, { souls: 3200, bonus: 40 }]]));
+  const data = { ...catalog, heroes: catalog.heroes.map((entry) => ({ ...entry, investments })) };
+  assert.match(renderStats(data, '/stats/soul-investment-bonuses'), /no step is better value than the one to 3,200 souls\. It adds 30% weapon damage/);
+  assert.match(renderStats(data, '/stats/souls-per-level'), /Reaching level 2, the maximum, takes 500 souls/);
+  data.heroes[0] = { ...data.heroes[0], investments: {} };
+  assert.equal(renderStats(data, '/stats/soul-investment-bonuses'), undefined);
+  assert.ok(!rankingPaths(buildRankings(data), data).includes('/stats/soul-investment-bonuses'));
+});
+
 test('every published ranking is unique, canonical and in the sitemap', () => {
-  const paths = rankingPaths(groups);
+  const paths = rankingPaths(groups, catalog);
   assert.equal(new Set(paths).size, paths.length);
   const xml = sitemap([], paths);
   for (const path of paths) {

@@ -31,6 +31,8 @@ The same catalogue renders the public hero directory, hero reference pages, stat
 
 `/stats` links to a ranking page for each hero, weapon, item and ability stat, plus a hero stats spreadsheet. The pages are defined by the lists at the top of `src/rankings.js`. Add an entry there to publish a page; its directory card, related links and sitemap entry follow from it. Rankings with fewer than three rows, or where every row ties, are left out.
 
+Each item stat also gets a `-per-soul` page when at least five items give it permanently. The `ECONOMY` list holds the soul economy tables: item value, investment bonuses, souls per level and hero gains per boon.
+
 The server sends each table in its default order. `public/rankings.js` adds sorting and filtering. Items the API hasn't named yet are omitted.
 
 Saved builds keep stable game IDs and fallback names so you can see which entries disappear from the available catalogue after a patch. Estimated soul costs account for components purchased earlier in the build. Builds stay in browser storage. Share links embed a snapshot in the URL fragment and include any build notes.

@@ -291,7 +291,7 @@ async function serveReference(request, context, pathname) {
   const routes = heroRoutes(catalog.heroes);
   const fresh = status === 'fresh';
   if (pathname === '/sitemap.xml') {
-    return publicContent(request, sitemap(routes, rankingPaths(buildRankings(catalog))), { xml: true, fresh });
+    return publicContent(request, sitemap(routes, rankingPaths(buildRankings(catalog), catalog)), { xml: true, fresh });
   }
   if (pathname === '/stats' || pathname.startsWith('/stats/')) {
     const body = renderStats(catalog, pathname);
